@@ -413,9 +413,11 @@ namespace DX11Hook {
                 return 0;
             }
         }
-        int holdKey = MapRenderState::g_hotkeys.holdEntities.key;
-        if (MapRenderState::IsUIActive() && vKey != VK_F11 && (holdKey == 0 || vKey != holdKey)) {
-            return 0;
+        if (MapRenderState::IsUIActive() && vKey != VK_F11) {
+            int holdKey = ::ChiyanMap::Input::GetEffectiveHotkey(::ChiyanMap::Input::HotkeyAction::HoldEntities).key;
+            if (holdKey == 0 || vKey != holdKey) {
+                return 0;
+            }
         }
         if (oGetAsyncKeyState) return oGetAsyncKeyState(vKey);
         return 0;
@@ -435,9 +437,11 @@ namespace DX11Hook {
                 return 0;
             }
         }
-        int holdKey = MapRenderState::g_hotkeys.holdEntities.key;
-        if (MapRenderState::IsUIActive() && vKey != VK_F11 && (holdKey == 0 || vKey != holdKey)) {
-            return 0;
+        if (MapRenderState::IsUIActive() && vKey != VK_F11) {
+            int holdKey = ::ChiyanMap::Input::GetEffectiveHotkey(::ChiyanMap::Input::HotkeyAction::HoldEntities).key;
+            if (holdKey == 0 || vKey != holdKey) {
+                return 0;
+            }
         }
         if (oGetKeyState) return oGetKeyState(vKey);
         return 0;
@@ -1204,7 +1208,7 @@ namespace DX11Hook {
 
         if (g_imguiInitialized && g_hasPlayer) {
             bool wasTextInputActive = NativeIME::isTyping.load() || (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput);
-            const auto& holdHk = MapRenderState::g_hotkeys.holdEntities;
+            const auto holdHk = ::ChiyanMap::Input::GetEffectiveHotkey(HotkeyAction::HoldEntities);
             bool isHoldDown = (!holdHk.IsEmpty() && (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN) && wParam == (WPARAM)holdHk.key);
 
             // 当用户在全屏大地图按下实体头像热键（如 Tab）时：
@@ -1225,8 +1229,8 @@ namespace DX11Hook {
             
             bool isTextInputActive = wasTextInputActive;
             bool isTyping = isTextInputActive;
-            if (::ChiyanMap::Input::IsNativeHotkeyManaged(HotkeyAction::HoldEntities)) {
-                // 原生键位注册负责 g_tabHeld 的按下/松开，WndProc 不再干预，避免双重切换。
+            if (::ChiyanMap::Input::IsNativeHotkeyManaged(HotkeyAction::HoldEntities) && !MapRenderState::IsUIActive()) {
+                // 界面未激活时由原生键位注册负责 g_tabHeld 的按下/松开；界面激活时按键被 WndProc 吞噬，由下方逻辑接管。
             } else if (!holdHk.IsEmpty()) {
                 if ((uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN) && wParam == (WPARAM)holdHk.key) {
                     if (!isTextInputActive && MapRenderState::g_listeningHotkey == nullptr) {
@@ -1405,7 +1409,7 @@ namespace DX11Hook {
                     // 但界面激活时按键会被 WndProc 吞噬、原生回调收不到，因此改由 WndProc 补发，
                     // 否则“再次按下关闭界面”会失效（原版键位只在界面外生效）。
                     if (!ShouldUseLegacyHotkey(candidate) && !MapRenderState::IsUIActive()) return false;
-                    const auto& hk = ::ChiyanMap::Input::GetHotkey(candidate);
+                    const auto hk = ::ChiyanMap::Input::GetEffectiveHotkey(candidate);
                     return !hk.IsEmpty() && hk.key == (int)wParam && hk.modifiers == currentMods;
                 };
 
@@ -7896,16 +7900,17 @@ namespace DX11Hook {
 
         // [框选导出高清 PNG 快捷键检测]
         // 允许用户自定义单键（如默认 Shift）或组合键（如 Ctrl+Shift+X）。禁用或打字时不触发。
+        const auto exportHk = ::ChiyanMap::Input::GetEffectiveHotkey(HotkeyAction::SelectExportArea);
         auto checkSelectExportAreaHeld = [&]() -> bool {
             bool isTyping = NativeIME::isTyping.load() || (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput);
             if (isTyping || MapRenderState::g_listeningHotkey != nullptr) return false;
 
-            // 原生键位注册接管后，长按状态由 KeyHandle 的 down/up 回调维护。
-            if (::ChiyanMap::Input::IsNativeHotkeyManaged(HotkeyAction::SelectExportArea)) {
+            // 原生键位注册接管后，界面未激活时由 KeyHandle 的 down/up 回调维护；界面激活时 WndProc 会吞掉按键，因此改由实时按键检测。
+            if (::ChiyanMap::Input::IsNativeHotkeyManaged(HotkeyAction::SelectExportArea) && !MapRenderState::IsUIActive()) {
                 return g_nativeSelectExportHeld.load(std::memory_order_relaxed);
             }
 
-            const auto& hk = MapRenderState::g_hotkeys.selectExportArea;
+            const auto& hk = exportHk;
             if (hk.IsEmpty()) return false;
 
             bool isCtrlPhys = ((ReadPhysicalKeyState(VK_CONTROL) & 0x8000) != 0) || ((ReadPhysicalKeyState(VK_LCONTROL) & 0x8000) != 0) || ((ReadPhysicalKeyState(VK_RCONTROL) & 0x8000) != 0) || ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) || io.KeyCtrl;
@@ -7937,7 +7942,7 @@ namespace DX11Hook {
             return ctrlMatch && shiftMatch && altMatch;
         };
         bool isShiftHeld = checkSelectExportAreaHeld();
-        if (isShiftHeld && (MapRenderState::g_hotkeys.selectExportArea.key == VK_SHIFT || (MapRenderState::g_hotkeys.selectExportArea.modifiers & MapRenderState::Hotkey::HK_MOD_SHIFT))) {
+        if (isShiftHeld && (exportHk.key == VK_SHIFT || (exportHk.modifiers & MapRenderState::Hotkey::HK_MOD_SHIFT))) {
             io.KeyShift = true;
         }
 
@@ -10207,7 +10212,7 @@ namespace DX11Hook {
             // 原生键位注册接管时，界面外由 KeyHandle 回调触发；界面激活时按键被吞噬、原生回调收不到，
             // 因此这里在界面激活时也接管，保证大地图内的居中/跟随仍可响应。
             if (ShouldUseLegacyHotkey(HotkeyAction::CenterCamera) || MapRenderState::IsUIActive()) {
-                const auto& hk = MapRenderState::g_hotkeys.centerCamera;
+                const auto hk = ::ChiyanMap::Input::GetEffectiveHotkey(HotkeyAction::CenterCamera);
                 if (!hk.IsEmpty()) {
                     bool ctrlMatch = ((hk.modifiers & MapRenderState::Hotkey::HK_MOD_CTRL) != 0) == io.KeyCtrl;
                     bool shiftMatch = ((hk.modifiers & MapRenderState::Hotkey::HK_MOD_SHIFT) != 0) == io.KeyShift;
@@ -10221,7 +10226,7 @@ namespace DX11Hook {
             }
 
             if (ShouldUseLegacyHotkey(HotkeyAction::ToggleFollowPlayer) || MapRenderState::IsUIActive()) {
-                const auto& hkFollow = MapRenderState::g_hotkeys.toggleFollowPlayer;
+                const auto hkFollow = ::ChiyanMap::Input::GetEffectiveHotkey(HotkeyAction::ToggleFollowPlayer);
                 if (!hkFollow.IsEmpty()) {
                     bool ctrlMatch = ((hkFollow.modifiers & MapRenderState::Hotkey::HK_MOD_CTRL) != 0) == io.KeyCtrl;
                     bool shiftMatch = ((hkFollow.modifiers & MapRenderState::Hotkey::HK_MOD_SHIFT) != 0) == io.KeyShift;

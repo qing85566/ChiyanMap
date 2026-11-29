@@ -93,6 +93,11 @@ inline MapRenderState::Hotkey const& GetHotkey(HotkeyAction action) {
     return GetMutableHotkey(action);
 }
 
+// 获取当前实际生效的热键：
+// 当该动作由原版 KeyRegistry 接管时，优先从 KeyHandle 读取玩家在原版设置中修改后的实时键码，
+// 避免界面激活期间 WndProc 仍按旧默认值匹配而无法再次按下关闭界面或触发动作。
+MapRenderState::Hotkey GetEffectiveHotkey(HotkeyAction action);
+
 enum class HotkeyDispatchResult : uint8_t {
     NotHandled,   // 未处理（例如长按动作的抬起事件、当前状态不允许触发）
     Handled,      // 已处理，WndProc 应吞掉该按键

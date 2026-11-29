@@ -1,5 +1,6 @@
 #include "input/NativeHotkeys.h"
 
+#include <Windows.h>
 #include <atomic>
 #include <iterator>
 #include <mutex>
@@ -10,6 +11,11 @@
 #include "input/ChiyanKeyRegistryInfo.h"
 #include "ll/api/input/KeyRegistry.h"
 #include "ll/api/mod/NativeMod.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/input/KeyboardRemappingLayout.h"
+#include "mc/client/input/Keymapping.h"
+#include "mc/client/options/IOptionRegistry.h"
 
 namespace ChiyanMap::Input {
 
@@ -27,6 +33,20 @@ std::mutex                           s_stateMutex;
 std::array<MapRenderState::Hotkey, kHotkeyActionCount> s_snapshot{};
 std::array<MapRenderState::Hotkey, kHotkeyActionCount> s_nativeDefaults{};
 std::array<bool, kHotkeyActionCount>                   s_isRegistered{};
+std::array<ll::input::KeyHandle*, kHotkeyActionCount>  s_handles{};
+std::array<std::string, kHotkeyActionCount>            s_fullNames{};
+std::array<std::string, kHotkeyActionCount>            s_actionIds{};
+
+bool IsPlaceholderKey(int vk) {
+    static constexpr int ranges[][2] = {
+        {0x88, 0x8F}, {0x92, 0x9F}, {0xB8, 0xB9},
+        {0xC1, 0xC2}, {0xE7, 0xE8}, {0xF6, 0xF9},
+    };
+    for (auto const& r : ranges) {
+        if (vk >= r[0] && vk <= r[1]) return true;
+    }
+    return false;
+}
 
 constexpr uint32_t Bit(HotkeyAction action) {
     return 1u << static_cast<uint32_t>(action);
@@ -135,6 +155,9 @@ void RegisterChiyanMapKeys() {
         });
         std::string const regName  = kNativeHotkeySpecs[i].registryName;
         std::string const actionId = std::string("key.ChiyanMap.") + kNativeHotkeySpecs[i].registryName;
+        s_handles[i]   = &handle;
+        s_fullNames[i] = handle.getFullName();
+        s_actionIds[i] = actionId;
         gChiyanRegisteredKeys.push_back(ChiyanRegisteredKey{regName, actionId, &handle});
         s_isRegistered[i] = true;
         mask |= Bit(action);
@@ -173,6 +196,63 @@ void RestoreNativeKeyManagement() {
         mask |= Bit(action);
     }
     s_managedMask.store(mask, std::memory_order_relaxed);
+}
+
+MapRenderState::Hotkey GetEffectiveHotkey(HotkeyAction action) {
+    size_t const idx = static_cast<size_t>(action);
+    if (idx >= kHotkeyActionCount) return {};
+
+    if (IsNativeHotkeyManaged(action)) {
+        auto* handle = s_handles[idx];
+        if (handle && handle->isValid()) {
+            std::vector<int> const* codesPtr = &handle->getKeyCodes();
+
+            // KeyHandle::getKeyCodes() 只保存注册时的默认键位，玩家在原版「设置 -> 控制」改键后
+            // 实际键位保存在客户端当前 KeyboardRemappingLayout 的 Keymapping::mKeys 中。
+            if (!MapRenderState::g_isShuttingDown.load(std::memory_order_relaxed)) {
+                if (auto ci = ll::service::getClientInstance()) {
+                    if (auto layout = ci->getOptions().getCurrentKeyboardRemapping()) {
+                        auto const& mappings = *layout->mKeymappings;
+                        for (auto const& km : mappings) {
+                            auto const& kmAction = *km.mAction;
+                            if (kmAction == s_actionIds[idx] || kmAction == s_fullNames[idx]) {
+                                codesPtr = &(*km.mKeys);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            auto const& codes = *codesPtr;
+            if (codes.empty()) return {};
+
+            MapRenderState::Hotkey result{};
+            for (int vk : codes) {
+                if (IsPlaceholderKey(vk)) return {};
+                if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL) {
+                    result.modifiers |= MapRenderState::Hotkey::HK_MOD_CTRL;
+                } else if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT) {
+                    result.modifiers |= MapRenderState::Hotkey::HK_MOD_SHIFT;
+                } else if (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU) {
+                    result.modifiers |= MapRenderState::Hotkey::HK_MOD_ALT;
+                } else if (result.key == 0) {
+                    result.key = vk;
+                }
+            }
+            if (result.key == 0 && codes.size() == 1) {
+                int vk = codes[0];
+                if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
+                else if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
+                else if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
+                result.key       = vk;
+                result.modifiers = 0;
+            }
+            return result;
+        }
+    }
+
+    return GetHotkey(action);
 }
 
 } // namespace ChiyanMap::Input
