@@ -32,7 +32,7 @@
     "RENAME_WP": "ウェイポイントの名前変更",
     "DELETE_WP": "ウェイポイントを削除",
     "TELEPORT_WP": "ウェイポイントへテレポート",
-    "WP_MANAGER_TITLE": "ウェイポイント管理 ( 'U' キーまたは 'Esc' で閉じる)##WP",
+    "WP_MANAGER_TITLE": "ウェイポイント管理 ('Esc' で閉じる)##WP",
     "SEARCH_HINT": "ウェイポイント名を入力して検索...",
     "NEW_WP_BUTTON": " + 新規ウェイポイント",
     "NEW_WP_TITLE": "新規ウェイポイント##Popup",

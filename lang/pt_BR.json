@@ -32,7 +32,7 @@
     "RENAME_WP": "Renomear Marcador",
     "DELETE_WP": "Excluir Marcador",
     "TELEPORT_WP": "Teleportar para Marcador",
-    "WP_MANAGER_TITLE": "Gerenciador de Marcadores (Pressione 'U' ou 'Esc' para fechar)##WP",
+    "WP_MANAGER_TITLE": "Gerenciador de Marcadores (Pressione 'Esc' para fechar)##WP",
     "SEARCH_HINT": "Digite o nome para buscar...",
     "NEW_WP_BUTTON": " + Novo Marcador",
     "NEW_WP_TITLE": "Novo Marcador##Popup",

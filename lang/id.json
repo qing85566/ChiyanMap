@@ -32,7 +32,7 @@
     "RENAME_WP": "Ubah Nama Titik Jalan",
     "DELETE_WP": "Hapus Titik Jalan",
     "TELEPORT_WP": "Teleportasi ke Titik Jalan",
-    "WP_MANAGER_TITLE": "Pengelola Titik Jalan (Tekan 'U' atau 'Esc' untuk Tutup)##WP",
+    "WP_MANAGER_TITLE": "Pengelola Titik Jalan (Tekan 'Esc' untuk Tutup)##WP",
     "SEARCH_HINT": "Masukkan nama untuk mencari...",
     "NEW_WP_BUTTON": " + Titik Jalan Baru",
     "NEW_WP_TITLE": "Titik Jalan Baru##Popup",

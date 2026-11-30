@@ -32,7 +32,7 @@
     "RENAME_WP": "웨이포인트 이름 변경",
     "DELETE_WP": "웨이포인트 삭제",
     "TELEPORT_WP": "웨이포인트로 텔레포트",
-    "WP_MANAGER_TITLE": "웨이포인트 관리자 ('U' 또는 'Esc' 로 닫기)##WP",
+    "WP_MANAGER_TITLE": "웨이포인트 관리자 ('Esc' 로 닫기)##WP",
     "SEARCH_HINT": "이름을 입력하여 검색...",
     "NEW_WP_BUTTON": " + 새 웨이포인트",
     "NEW_WP_TITLE": "새 웨이포인트##Popup",

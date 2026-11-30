@@ -32,7 +32,7 @@
     "RENAME_WP": "重命名路徑點",
     "DELETE_WP": "刪除此路徑點",
     "TELEPORT_WP": "傳送到此路徑點",
-    "WP_MANAGER_TITLE": "路徑點管理器 （按 'U' 或 'Esc' 關閉）##WP",
+    "WP_MANAGER_TITLE": "路徑點管理器 （按 'Esc' 關閉）##WP",
     "SEARCH_HINT": "在此輸入名稱以搜尋路徑點...",
     "NEW_WP_BUTTON": " + 新建路徑點",
     "NEW_WP_TITLE": "新建路徑點##Popup",

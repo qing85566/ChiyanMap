@@ -32,7 +32,7 @@
     "RENAME_WP": "Renommer le repère",
     "DELETE_WP": "Supprimer le repère",
     "TELEPORT_WP": "Se téléporter au repère",
-    "WP_MANAGER_TITLE": "Gestionnaire de repères (Appuyez sur 'U' ou 'Esc' pour fermer)##WP",
+    "WP_MANAGER_TITLE": "Gestionnaire de repères (Appuyez sur 'Esc' pour fermer)##WP",
     "SEARCH_HINT": "Entrez un nom pour rechercher...",
     "NEW_WP_BUTTON": " + Nouveau repère",
     "NEW_WP_TITLE": "Nouveau repère##Popup",

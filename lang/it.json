@@ -32,7 +32,7 @@
     "RENAME_WP": "Rinomina waypoint",
     "DELETE_WP": "Elimina waypoint",
     "TELEPORT_WP": "Teleportati al waypoint",
-    "WP_MANAGER_TITLE": "Gestore waypoint (Premi 'U' o 'Esc' per chiudere)##WP",
+    "WP_MANAGER_TITLE": "Gestore waypoint (Premi 'Esc' per chiudere)##WP",
     "SEARCH_HINT": "Inserisci il nome per cercare...",
     "NEW_WP_BUTTON": " + Nuovo waypoint",
     "NEW_WP_TITLE": "Nuovo waypoint##Popup",

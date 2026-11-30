@@ -32,7 +32,7 @@
     "RENAME_WP": "Isaret Noktasini Yeniden Adlandir",
     "DELETE_WP": "Isaret Noktasini Sil",
     "TELEPORT_WP": "Isaret Noktasina Isinlan",
-    "WP_MANAGER_TITLE": "Isaret Noktasi Yoneticisi (Kapatmak icin 'U' veya 'Esc' basin)##WP",
+    "WP_MANAGER_TITLE": "Isaret Noktasi Yoneticisi (Kapatmak icin 'Esc' basin)##WP",
     "SEARCH_HINT": "Aramak icin isim girin...",
     "NEW_WP_BUTTON": " + Yeni Isaret Noktasi",
     "NEW_WP_TITLE": "Yeni Isaret Noktasi##Popup",

@@ -32,7 +32,7 @@
     "RENAME_WP": "重命名路径点",
     "DELETE_WP": "删除此路径点",
     "TELEPORT_WP": "传送到此路径点",
-    "WP_MANAGER_TITLE": "路径点管理器 （按 'U' 或 'Esc' 关闭）##WP",
+    "WP_MANAGER_TITLE": "路径点管理器 （按 'Esc' 关闭）##WP",
     "SEARCH_HINT": "在此输入名称以搜索路径点...",
     "NEW_WP_BUTTON": " + 新建路径点",
     "NEW_WP_TITLE": "新建路径点##Popup",

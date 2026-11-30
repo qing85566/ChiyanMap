@@ -48,6 +48,51 @@ bool IsPlaceholderKey(int vk) {
     return false;
 }
 
+MapRenderState::Hotkey DecodeKeyCodes(std::vector<int> const& codes) {
+    if (codes.empty()) return {};
+
+    MapRenderState::Hotkey result{};
+    for (int vk : codes) {
+        if (IsPlaceholderKey(vk)) return {};
+        if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL) {
+            result.modifiers |= MapRenderState::Hotkey::HK_MOD_CTRL;
+        } else if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT) {
+            result.modifiers |= MapRenderState::Hotkey::HK_MOD_SHIFT;
+        } else if (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU) {
+            result.modifiers |= MapRenderState::Hotkey::HK_MOD_ALT;
+        } else if (result.key == 0) {
+            result.key = vk;
+        }
+    }
+    if (result.key == 0 && codes.size() == 1) {
+        int vk = codes[0];
+        if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
+        else if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
+        else if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
+        result.key       = vk;
+        result.modifiers = 0;
+    }
+    return result;
+}
+
+std::shared_ptr<KeyboardRemappingLayout> GetCurrentKeyboardLayout() {
+    if (MapRenderState::g_isShuttingDown.load(std::memory_order_relaxed)) return nullptr;
+    auto ci = ll::service::getClientInstance();
+    if (!ci) return nullptr;
+    return ci->getOptions().getCurrentKeyboardRemapping();
+}
+
+Keymapping const* FindKeymapping(KeyboardRemappingLayout const& layout, size_t idx) {
+    auto const& mappings = *layout.mKeymappings;
+    for (auto const& km : mappings) {
+        auto const& kmAction = *km.mAction;
+        if (kmAction == s_actionIds[idx] || kmAction == s_fullNames[idx]) {
+            return &km;
+        }
+    }
+    return nullptr;
+}
+
 constexpr uint32_t Bit(HotkeyAction action) {
     return 1u << static_cast<uint32_t>(action);
 }
@@ -170,14 +215,75 @@ void OnConfigSaved() {
     if (!s_registered.load(std::memory_order_relaxed) || !s_enabled.load(std::memory_order_relaxed)) return;
 
     std::lock_guard<std::mutex> lock(s_stateMutex);
+    bool anyChanged = false;
+    for (size_t i = 0; i < kHotkeyActionCount; ++i) {
+        if (GetHotkey(static_cast<HotkeyAction>(i)) != s_snapshot[i]) {
+            anyChanged = true;
+            break;
+        }
+    }
+    if (!anyChanged) return;
+
+    auto layout = GetCurrentKeyboardLayout();
     for (size_t i = 0; i < kHotkeyActionCount; ++i) {
         auto const  action = static_cast<HotkeyAction>(i);
         auto const& cur    = GetHotkey(action);
         if (cur == s_snapshot[i]) continue;
 
-        // 用户在本模组面板/配置里改了这一行：从此只走自带热键，避免原版回调双重触发。
         s_snapshot[i] = cur;
-        s_managedMask.fetch_and(~Bit(action), std::memory_order_relaxed);
+
+        if (!s_isRegistered[i]) continue;
+
+        bool const isSingleKey = (cur.modifiers == 0 && cur.key != 0);
+        if (layout) {
+            if (auto const* km = FindKeymapping(*layout, i)) {
+                std::string const kmAction = *km->mAction;
+                if (isSingleKey) {
+                    layout->setMapping(kmAction, std::vector<int>{cur.key});
+                } else {
+                    // 清空或组合键时，将原版该动作置为未绑定，保持两侧状态一致。
+                    layout->setMapping(kmAction, std::vector<int>{});
+                }
+            }
+        }
+
+        if (isSingleKey) {
+            bool hasDuplicate = false;
+            for (size_t j = 0; j < kHotkeyActionCount; ++j) {
+                if (i == j) continue;
+                auto const& other = GetHotkey(static_cast<HotkeyAction>(j));
+                if (other.modifiers == 0 && other.key == cur.key) {
+                    hasDuplicate = true;
+                    break;
+                }
+            }
+            if (hasDuplicate) {
+                s_managedMask.fetch_and(~Bit(action), std::memory_order_relaxed);
+            } else {
+                s_managedMask.fetch_or(Bit(action), std::memory_order_relaxed);
+            }
+        } else {
+            s_managedMask.fetch_and(~Bit(action), std::memory_order_relaxed);
+        }
+    }
+}
+
+void SyncHotkeysFromNative() {
+    if (!s_registered.load(std::memory_order_relaxed) || !s_enabled.load(std::memory_order_relaxed)) return;
+
+    auto layout = GetCurrentKeyboardLayout();
+    if (!layout) return;
+
+    std::lock_guard<std::mutex> lock(s_stateMutex);
+    uint32_t const mask = s_managedMask.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < kHotkeyActionCount; ++i) {
+        auto const action = static_cast<HotkeyAction>(i);
+        if ((mask & Bit(action)) == 0) continue;
+        if (auto const* km = FindKeymapping(*layout, i)) {
+            auto const nativeHk     = DecodeKeyCodes(*km->mKeys);
+            GetMutableHotkey(action) = nativeHk;
+            s_snapshot[i]            = nativeHk;
+        }
     }
 }
 
@@ -209,46 +315,13 @@ MapRenderState::Hotkey GetEffectiveHotkey(HotkeyAction action) {
 
             // KeyHandle::getKeyCodes() 只保存注册时的默认键位，玩家在原版「设置 -> 控制」改键后
             // 实际键位保存在客户端当前 KeyboardRemappingLayout 的 Keymapping::mKeys 中。
-            if (!MapRenderState::g_isShuttingDown.load(std::memory_order_relaxed)) {
-                if (auto ci = ll::service::getClientInstance()) {
-                    if (auto layout = ci->getOptions().getCurrentKeyboardRemapping()) {
-                        auto const& mappings = *layout->mKeymappings;
-                        for (auto const& km : mappings) {
-                            auto const& kmAction = *km.mAction;
-                            if (kmAction == s_actionIds[idx] || kmAction == s_fullNames[idx]) {
-                                codesPtr = &(*km.mKeys);
-                                break;
-                            }
-                        }
-                    }
+            if (auto layout = GetCurrentKeyboardLayout()) {
+                if (auto const* km = FindKeymapping(*layout, idx)) {
+                    codesPtr = &(*km->mKeys);
                 }
             }
 
-            auto const& codes = *codesPtr;
-            if (codes.empty()) return {};
-
-            MapRenderState::Hotkey result{};
-            for (int vk : codes) {
-                if (IsPlaceholderKey(vk)) return {};
-                if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL) {
-                    result.modifiers |= MapRenderState::Hotkey::HK_MOD_CTRL;
-                } else if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT) {
-                    result.modifiers |= MapRenderState::Hotkey::HK_MOD_SHIFT;
-                } else if (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU) {
-                    result.modifiers |= MapRenderState::Hotkey::HK_MOD_ALT;
-                } else if (result.key == 0) {
-                    result.key = vk;
-                }
-            }
-            if (result.key == 0 && codes.size() == 1) {
-                int vk = codes[0];
-                if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
-                else if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
-                else if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
-                result.key       = vk;
-                result.modifiers = 0;
-            }
-            return result;
+            return DecodeKeyCodes(*codesPtr);
         }
     }
 

@@ -118,8 +118,11 @@ void SetHotkeyActionHandler(HotkeyActionHandler handler);
 bool IsNativeHotkeyManaged(HotkeyAction action);
 bool AreNativeHotkeysEnabled();
 
-// SaveConfig() 末尾调用：某一行热键被 config/ImGui 面板改动后切回自带热键。
+// SaveConfig() 末尾调用：某一行热键被 config/ImGui 面板改动后同步到原版 RemappingLayout 并更新托管状态。
 void OnConfigSaved();
+
+// 从原版 KeyboardRemappingLayout 同步最新按键到 g_hotkeys，使模组快捷键面板与原版设置保持一致。
+void SyncHotkeysFromNative();
 
 // 快捷键面板「全部改用原版键位」：恢复注册时的默认绑定并重新交由原版管理。
 void RestoreNativeKeyManagement();

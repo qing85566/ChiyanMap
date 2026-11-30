@@ -32,7 +32,7 @@
     "RENAME_WP": "Wegpunkt umbenennen",
     "DELETE_WP": "Wegpunkt löschen",
     "TELEPORT_WP": "Zu Wegpunkt teleportieren",
-    "WP_MANAGER_TITLE": "Wegpunkt-Manager (Drücke 'U' oder 'Esc' zum Schließen)##WP",
+    "WP_MANAGER_TITLE": "Wegpunkt-Manager (Drücke 'Esc' zum Schließen)##WP",
     "SEARCH_HINT": "Name eingeben, um Wegpunkte zu suchen...",
     "NEW_WP_BUTTON": " + Neuer Wegpunkt",
     "NEW_WP_TITLE": "Neuer Wegpunkt##Popup",

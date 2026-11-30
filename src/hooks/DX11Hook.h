@@ -11127,6 +11127,10 @@ namespace DX11Hook {
                 performUndo();
             }
 
+            if (MapRenderState::g_listeningHotkey == nullptr) {
+                ::ChiyanMap::Input::SyncHotkeysFromNative();
+            }
+
             struct HotkeyRowItem {
                 const char* langKey;
                 MapRenderState::Hotkey* bindPtr;
