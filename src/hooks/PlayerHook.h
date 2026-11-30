@@ -621,6 +621,26 @@ inline void ShiftTextureData(uint8_t* tex, int shiftX, int shiftZ) noexcept {
     }
 }
 
+// 线程安全预填纹理暂存与提交辅助 (杜绝在无锁状态下写入 g_textureData 并与烘焙线程竞态)
+inline uint8_t g_prefillTexScratch[MAP_DATA_SIZE * MAP_DATA_SIZE * 4];
+
+inline void CommitBackBuffersToFront(int centerX, int centerZ, bool copyScratchToTexture) {
+    std::lock_guard<std::mutex> lock(g_mapDataMutex);
+    if (copyScratchToTexture) {
+        std::memcpy(g_textureData, g_prefillTexScratch, sizeof(g_textureData));
+        g_textureCenterX = static_cast<float>(centerX);
+        g_textureCenterZ = static_cast<float>(centerZ);
+        g_textureReadyToUpload.store(true);
+    }
+    std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
+    std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
+    std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
+    g_lastRenderX = centerX;
+    g_lastRenderZ = centerZ;
+    g_bakeGeneration.fetch_add(1, std::memory_order_relaxed);
+    g_mapDataUpdated.store(true);
+}
+
 // ==========================================
 // [中心向外径向区块扫描引擎]
 // 以 16x16 区块为调度单元，由玩家所在中心区块向外径向连续遍历。
@@ -1087,7 +1107,6 @@ inline void GetCellBiomeTint(BlockSource& region, int cellX, int cellZ, short sa
     } catch (...) {}
 
     outTriple = fallbackTriple;
-    s_cellMap[cellKey] = outTriple;
 }
 
 inline void GetBlendedBiomeTints(BlockSource& region, int targetX, int targetZ, short sampleY,
@@ -1729,12 +1748,16 @@ inline float ComputeCaveBrightness(int depth, int caveDepth) noexcept {
 // 参数: region, x, z, startY(扫描起点Y), caveDepth(扫描深度), fullDepthMode(是否为 Full 全深度洞穴模式)
 // 输出: outBlockName(方块名), outBlockY(方块Y), outDepth(深度), outHasWater(是否含水)
 // 返回值: true=找到洞穴方块, false=列内无洞穴 (纯实心石头, 渲染为透明)
+inline bool IsChunkReady(BlockSource& region, int x, int y, int z) noexcept;
+
 inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int caveDepth,
                            std::string& outBlockName, int& outBlockY, int& outDepth, bool& outHasWater,
                            bool fullDepthMode = false) noexcept {
     outHasWater = false;
     int topY = startY;
-    if (topY < -64) return false;
+    int minWorldY = (MapRenderState::currentDimensionId == 1) ? 0 : -64;
+    int maxWorldY = (MapRenderState::currentDimensionId == 1) ? 127 : 319;
+    if (topY < minWorldY) return false;
 
     // [下界黑曜石顶棚透视] Transparent Obsidian Roof
     if (MapRenderState::currentDimensionId == 1 && MapRenderState::transparentObsidianRoof) {
@@ -1743,6 +1766,7 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
         }
     }
 
+    bool hadUnloadedSubchunk = false;
     int searchStartY = topY;
     if (fullDepthMode && MapRenderState::currentDimensionId != 1) {
         // Full 全深度模式 (主世界/末地):
@@ -1750,7 +1774,7 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
         // 确保只抓取地壳下方的地下洞穴空腔，绝不把露天海床或普通地表误判为洞穴。
         int solidRoofCount = 0;
         int roofBottomY = -99999;
-        for (int y = topY; y >= -64; y--) {
+        for (int y = topY; y >= minWorldY; y--) {
             try {
                 Block const& block = region.getBlock(BlockPos(x, y, z));
                 if (!IsCavePassableBlock(block)) {
@@ -1763,17 +1787,18 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
                     solidRoofCount = 0;
                 }
             } catch (...) {
-                continue;
+                hadUnloadedSubchunk = true;
+                break;
             }
         }
-        if (roofBottomY == -99999 || roofBottomY < -64) return false;
+        if (hadUnloadedSubchunk || roofBottomY == -99999 || roofBottomY < minWorldY) return false;
         searchStartY = roofBottomY;
     }
 
     // 阶段一: 从 searchStartY 向下找第一个"通道"方块(空气/水/植被等可穿透)
     int channelY = -99999;
-    int airSearchBottom = fullDepthMode ? (MapRenderState::currentDimensionId == 1 ? 0 : -64)
-                                        : std::max(-64, searchStartY - 64);
+    int airSearchBottom = fullDepthMode ? minWorldY
+                                        : std::max(minWorldY, searchStartY - 64);
     for (int y = searchStartY; y >= airSearchBottom; y--) {
         try {
             Block const& block = region.getBlock(BlockPos(x, y, z));
@@ -1782,15 +1807,16 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
                 break;
             }
         } catch (...) {
-            continue;
+            hadUnloadedSubchunk = true;
+            break;
         }
     }
-    if (channelY == -99999) return false;  // 纯实体岩石列 = 透明(黑色背景)
+    if (hadUnloadedSubchunk || channelY == -99999) return false;  // 纯实体岩石列或未加载切片 = 不覆盖原有地形
 
     // 阶段二: 从通道Y向下找第一个非穿透方块(地板)
-    // 深度至少允许向下探测 64 格 (Full 模式下直达世界底端 -64)
+    // 深度至少允许向下探测 64 格 (Full 模式下直达世界底端)
     int maxFloorDepth = fullDepthMode ? 384 : std::max(64, caveDepth);
-    int floorSearchBottom = fullDepthMode ? -64 : std::max(-64, channelY - maxFloorDepth);
+    int floorSearchBottom = fullDepthMode ? minWorldY : std::max(minWorldY, channelY - maxFloorDepth);
     int depth = 0;
     bool hasWater = false;
     for (int y = channelY; y >= floorSearchBottom; y--, depth++) {
@@ -1813,9 +1839,12 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
             outHasWater = hasWater;
             return true;
         } catch (...) {
-            continue;
+            hadUnloadedSubchunk = true;
+            break;
         }
     }
+
+    if (hadUnloadedSubchunk) return false;
 
     if (hasWater) {
         // 纯水体直到底部仍未找到实心方块: 以水方块本身作为表面
@@ -1826,9 +1855,15 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
         return true;
     }
 
+    // 确认上下切片均真实就绪后才判定为深洞，绝不因区块未流式下发完而误刷黑块
+    if (!IsChunkReady(region, x, std::clamp(channelY, minWorldY, maxWorldY), z) ||
+        !IsChunkReady(region, x, std::clamp(floorSearchBottom, minWorldY, maxWorldY), z)) {
+        return false;
+    }
+
     // 有通道但 maxFloorDepth 内无地板 = 深洞，渲染深灰而非纯黑背景
     outBlockName = "__CAVE_DEEPHOLE__";
-    outBlockY = std::max(channelY - maxFloorDepth, -64);
+    outBlockY = std::max(channelY - maxFloorDepth, minWorldY);
     outDepth = maxFloorDepth;
     outHasWater = false;
     return true;
@@ -2026,6 +2061,20 @@ inline bool IsChunkReady(BlockSource& region, int x, int y, int z) noexcept {
     } catch (...) {
         return false;
     }
+}
+
+inline bool IsChunkHorizontalSurfaceReady(BlockSource& region, int chunkStartX, int chunkStartZ, int playerY) noexcept {
+    if (!IsChunkReady(region, chunkStartX + 8, playerY, chunkStartZ + 8)) {
+        short probeY = SafeGetSurfaceY(region, chunkStartX + 8, chunkStartZ + 8);
+        if (probeY <= -64 || probeY == -32000) {
+            return false;
+        }
+    }
+    if (SafeGetSurfaceY(region, chunkStartX, chunkStartZ) == -32000 ||
+        SafeGetSurfaceY(region, chunkStartX + 15, chunkStartZ + 15) == -32000) {
+        return false;
+    }
+    return true;
 }
 
 // [辅助] 判断方块名是否为岩浆（熔岩流体或岩浆方块）
@@ -3787,19 +3836,8 @@ LL_TYPE_INSTANCE_HOOK(
                     bool isCave = (dimId == 1) || MapRenderState::g_caveModeActive;
 
                     // [极速加载核心] 进世界/切维度第 0 帧：立即从缓存预填当前位置小地图与直接推送纹理，杜绝黑块！
-                    MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCave, false, g_textureData, g_mapLightsBack);
-                    {
-                        std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                        std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
-                        std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
-                        std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
-                        g_lastRenderX = px;
-                        g_lastRenderZ = pz;
-                        g_textureCenterX = (float)px;
-                        g_textureCenterZ = (float)pz;
-                        g_textureReadyToUpload.store(true);
-                        g_mapDataUpdated.store(true);
-                    }
+                    MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCave, false, g_prefillTexScratch, g_mapLightsBack);
+                    CommitBackBuffersToFront(px, pz, true);
 
                     g_currentScanX = px;
                     g_currentScanZ = pz;
@@ -3933,41 +3971,175 @@ LL_TYPE_INSTANCE_HOOK(
 
         int px = g_playerBlockX;
         int pz = g_playerBlockZ;
+        int curPyInt = (int)std::floor(g_playerY);
         g_ticksSinceScan++;
 
-        bool forceR = MapRenderState::forceRescan.exchange(false);
-        bool anarchyR = AnarchyManager::g_anarchyRescanRequested.exchange(false);
-        if (forceR || anarchyR) {
-            g_anarchySurfChunks.clear();
-            g_anarchyCaveChunks.clear();
-            g_currentScanX = px;
-            g_currentScanZ = pz;
-            bool isCaveMode = (MapRenderState::currentDimensionId == 1) || MapRenderState::g_caveModeActive;
-            MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCaveMode, false, g_textureData, g_mapLightsBack);
-            {
-                std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
-                std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
-                std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
-                g_lastRenderX = px;
-                g_lastRenderZ = pz;
-                g_textureCenterX = (float)px;
-                g_textureCenterZ = (float)pz;
-                g_textureReadyToUpload.store(true);
-                g_mapDataUpdated.store(true);
+        // 校验缓存管理器的当前加载维度与地图实例是否与玩家物理状态一致
+        // (当大地图处于跨维度/跨子世界浏览时，绝不用异界缓存覆盖实时小地图与本地缓存)
+        bool cacheMatchesActive = (MapCacheManager::GetLoadedDimensionId() == MapRenderState::currentDimensionId &&
+                                   MapCacheManager::GetCurrentLoadedMapId() == MultiworldManager::GetActiveMapId());
+
+        static int s_prevTickScanX = -999999;
+        static int s_prevTickScanZ = -999999;
+        static int s_prevTickScanY = -999999;
+        bool teleportJumped = (s_prevTickScanX != -999999) &&
+            (std::abs(px - s_prevTickScanX) >= 32 || std::abs(pz - s_prevTickScanZ) >= 32 || std::abs(curPyInt - s_prevTickScanY) >= 24);
+        s_prevTickScanX = px;
+        s_prevTickScanZ = pz;
+        s_prevTickScanY = curPyInt;
+
+        // ==================== 洞穴地图与维度状态前置同步 ====================
+        // 先于预填与重扫刷新洞穴判定，彻底杜绝传送后在旧模式下误扫/误覆盖正常地图
+        if (MapRenderState::g_lastCaveDimensionId != MapRenderState::currentDimensionId) {
+            MapRenderState::g_lastCaveDimensionId = MapRenderState::currentDimensionId;
+            MapRenderState::SyncCaveModeTypeForDimension(MapRenderState::currentDimensionId);
+            MapRenderState::g_caveHasPendingToggle = false;
+        }
+
+        bool dimAllowed = MapRenderState::IsCaveModeAllowedInDimension(MapRenderState::currentDimensionId);
+        int effectiveCaveType = dimAllowed ? MapRenderState::g_caveModeType : 0;
+
+        static int s_prevEffectiveCaveType = -1;
+        if (s_prevEffectiveCaveType != effectiveCaveType) {
+            bool shouldRestartCaveScan = (s_prevEffectiveCaveType > 0 && effectiveCaveType > 0 && MapRenderState::g_caveModeActive);
+            s_prevEffectiveCaveType = effectiveCaveType;
+            if (shouldRestartCaveScan) {
+                MapRenderState::forceRescan.store(true);
             }
-            g_ticksSinceScan = 0;
-            g_isScanning = true;
-            g_scanDimension = MapRenderState::currentDimensionId;
-            g_scanPhase = 0;
-            g_scanRadius = 0;
-            g_scanPerimeterIndex = 0;
-            g_scanChunkIndex = 0;
-            g_scanBiomeEntries.clear();
+        }
+
+        bool forcePending = MapRenderState::forceRescan.load() || AnarchyManager::g_anarchyRescanRequested.load();
+        bool bypassCaveTimer = teleportJumped || forcePending;
+        if (bypassCaveTimer) {
             g_caveDetectCooldown = 0;
         }
 
-        if (!g_isScanning && (std::abs(px - g_currentScanX) >= 8 || std::abs(pz - g_currentScanZ) >= 8 || g_ticksSinceScan > 50)) {
+        if (MapRenderState::currentDimensionId == 1) {
+            MapRenderState::g_caveHasPendingToggle = false;
+            if (effectiveCaveType != 0) {
+                MapRenderState::g_caveModeActive = true;
+                MapRenderState::g_caveStartY = (effectiveCaveType == (int)MapRenderState::CaveModeType::Full) ? 122 : 120;
+            } else {
+                MapRenderState::g_caveModeActive = false;
+            }
+        } else if (g_caveDetectCooldown > 0) {
+            g_caveDetectCooldown--;
+        }
+
+        if (effectiveCaveType != 0 && MapRenderState::currentDimensionId != 1 && g_caveDetectCooldown == 0) {
+            try {
+                if (MapRenderState::g_caveTopYAuto) {
+                    BlockSource* regionPtr = this->getRegion();
+                    if (regionPtr) {
+                        int caveStartY = 0;
+                        bool inCave = DetectCaveStartWithRoofSize(
+                            *regionPtr, px, (int)g_playerY, pz, MapRenderState::g_autoCaveMode, caveStartY);
+                        if (inCave != MapRenderState::g_caveModeActive) {
+                            int toggleDelayMs = bypassCaveTimer ? 0 : std::clamp(MapRenderState::g_caveModeToggleTimer, 0, 5000);
+                            bool canToggleNow = (toggleDelayMs <= 0);
+                            if (!canToggleNow) {
+                                auto nowTp = std::chrono::steady_clock::now();
+                                if (!MapRenderState::g_caveHasPendingToggle || MapRenderState::g_cavePendingTargetState != inCave) {
+                                    MapRenderState::g_caveHasPendingToggle = true;
+                                    MapRenderState::g_cavePendingTargetState = inCave;
+                                    MapRenderState::g_cavePendingSinceTime = nowTp;
+                                } else {
+                                    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        nowTp - MapRenderState::g_cavePendingSinceTime).count();
+                                    if (elapsedMs >= toggleDelayMs) {
+                                        canToggleNow = true;
+                                    }
+                                }
+                            }
+                            if (canToggleNow) {
+                                MapRenderState::g_caveHasPendingToggle = false;
+                                if (MapRenderState::g_caveModeActive && !inCave) {
+                                    g_ticksSinceScan = 101;
+                                }
+                                MapRenderState::g_caveModeActive = inCave;
+                                if (inCave) {
+                                    MapRenderState::g_caveStartY = caveStartY;
+                                }
+                            }
+                        } else {
+                            MapRenderState::g_caveHasPendingToggle = false;
+                            if (inCave) {
+                                MapRenderState::g_caveStartY = caveStartY;
+                            }
+                        }
+                    }
+                    g_caveDetectCooldown = MapRenderState::g_caveHasPendingToggle ? 1 : 5;
+                } else {
+                    MapRenderState::g_caveHasPendingToggle = false;
+                    MapRenderState::g_caveModeActive = true;
+                    MapRenderState::g_caveStartY = MapRenderState::g_caveTopY;
+                    g_caveDetectCooldown = 5;
+                }
+            } catch (...) {
+                MapRenderState::g_caveModeActive = false;
+                g_caveDetectCooldown = 5;
+            }
+        } else if (effectiveCaveType == 0 && MapRenderState::currentDimensionId != 1) {
+            MapRenderState::g_caveHasPendingToggle = false;
+            MapRenderState::g_caveModeActive = false;
+            if (g_caveDetectCooldown == 0) {
+                try {
+                    BlockSource* regionPtr = this->getRegion();
+                    if (regionPtr) {
+                        int detectY = 0;
+                        bool inCave = DetectCaveStart(*regionPtr, px, (int)g_playerY, pz, detectY);
+                        if (inCave && g_isScanning) {
+                            AbortActiveScanAndPendingWrites();
+                            g_ticksSinceScan = 60;
+                        }
+                    }
+                } catch (...) {}
+                g_caveDetectCooldown = 5;
+            }
+        }
+
+        // [维度切换] 维度变化时立即彻底中止当前扫描与待写缓冲, 避免跨维度数据混合
+        if (g_scanPrevDimension != MapRenderState::currentDimensionId || (g_isScanning && g_scanDimension != MapRenderState::currentDimensionId)) {
+            g_scanPrevDimension = MapRenderState::currentDimensionId;
+            g_scanPrevCaveActive = MapRenderState::g_caveModeActive;
+            AbortActiveScanAndPendingWrites();
+        }
+
+        bool caveFlipped = (g_scanPrevCaveActive != MapRenderState::g_caveModeActive);
+        bool forceR = MapRenderState::forceRescan.exchange(false);
+        bool anarchyR = AnarchyManager::g_anarchyRescanRequested.exchange(false);
+        if (caveFlipped || forceR || anarchyR) {
+            if (caveFlipped) {
+                g_scanPrevCaveActive = MapRenderState::g_caveModeActive;
+                AbortActiveScanAndPendingWrites();
+            }
+            if (!cacheMatchesActive) {
+                // 大地图正在浏览其他维度/子世界：暂存刷新标记，等切回物理维度后再预填与重扫
+                if (forceR || caveFlipped) MapRenderState::forceRescan.store(true);
+                if (anarchyR) AnarchyManager::g_anarchyRescanRequested.store(true);
+            } else {
+                g_anarchySurfChunks.clear();
+                g_anarchyCaveChunks.clear();
+                g_currentScanX = px;
+                g_currentScanZ = pz;
+                bool isCaveMode = (MapRenderState::currentDimensionId == 1) || MapRenderState::g_caveModeActive;
+                MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCaveMode, false, g_prefillTexScratch, g_mapLightsBack);
+                CommitBackBuffersToFront(px, pz, true);
+                g_ticksSinceScan = 0;
+                g_isScanning = true;
+                g_scanDimension = MapRenderState::currentDimensionId;
+                g_scanPrevDimension = MapRenderState::currentDimensionId;
+                g_scanPrevCaveActive = MapRenderState::g_caveModeActive;
+                g_scanPhase = 0;
+                g_scanRadius = 0;
+                g_scanPerimeterIndex = 0;
+                g_scanChunkIndex = 0;
+                g_scanBiomeEntries.clear();
+                g_caveDetectCooldown = 0;
+            }
+        }
+
+        if (cacheMatchesActive && !g_isScanning && (std::abs(px - g_currentScanX) >= 8 || std::abs(pz - g_currentScanZ) >= 8 || g_ticksSinceScan > 50)) {
             int moveDistX = px - g_currentScanX;
             int moveDistZ = pz - g_currentScanZ;
             bool isCaveMode = (MapRenderState::currentDimensionId == 1) || MapRenderState::g_caveModeActive;
@@ -3982,19 +4154,8 @@ LL_TYPE_INSTANCE_HOOK(
                 g_anarchyCaveChunks.clear();
                 g_currentScanX = px;
                 g_currentScanZ = pz;
-                MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCaveMode, false, g_textureData, g_mapLightsBack);
-                {
-                    std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                    std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
-                    std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
-                    std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
-                    g_lastRenderX = px;
-                    g_lastRenderZ = pz;
-                    g_textureCenterX = (float)px;
-                    g_textureCenterZ = (float)pz;
-                    g_textureReadyToUpload.store(true);
-                    g_mapDataUpdated.store(true);
-                }
+                MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCaveMode, false, g_prefillTexScratch, g_mapLightsBack);
+                CommitBackBuffersToFront(px, pz, true);
             } else if (moveDistX != 0 || moveDistZ != 0) {
                 // 移动前先提交当前已扫描切片入缓存
                 if (g_scanChunkIndex > 0 &&
@@ -4011,20 +4172,13 @@ LL_TYPE_INSTANCE_HOOK(
                     ShiftTextureData(g_textureData, moveDistX, moveDistZ);
                     g_textureCenterX += (float)moveDistX;
                     g_textureCenterZ += (float)moveDistZ;
+                    std::memcpy(g_prefillTexScratch, g_textureData, sizeof(g_textureData));
+                    g_bakeGeneration.fetch_add(1, std::memory_order_relaxed);
                 }
                 g_currentScanX += moveDistX;
                 g_currentScanZ += moveDistZ;
-                MapCacheManager::PrefillMapGrid(g_currentScanX, g_currentScanZ, g_mapColorsBack, g_mapHeightsBack, isCaveMode, true, g_textureData, g_mapLightsBack);
-                {
-                    std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                    std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
-                    std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
-                    std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
-                    g_lastRenderX = g_currentScanX;
-                    g_lastRenderZ = g_currentScanZ;
-                    g_textureReadyToUpload.store(true);
-                    g_mapDataUpdated.store(true);
-                }
+                MapCacheManager::PrefillMapGrid(g_currentScanX, g_currentScanZ, g_mapColorsBack, g_mapHeightsBack, isCaveMode, true, g_prefillTexScratch, g_mapLightsBack);
+                CommitBackBuffersToFront(g_currentScanX, g_currentScanZ, true);
             }
 
             g_ticksSinceScan = 0;
@@ -4040,7 +4194,7 @@ LL_TYPE_INSTANCE_HOOK(
 
         // [跑图跟随] 扫描进行中玩家继续移动时, 平移扫描窗口跟随玩家 (详见 ShiftScanGrid 注释)。
         // 使扫描中心始终贴近玩家, 避免小地图纹理中心大幅滞后导致 UV 越界采样条纹。
-        if (g_isScanning && (std::abs(px - g_currentScanX) >= 16 || std::abs(pz - g_currentScanZ) >= 16)) {
+        if (cacheMatchesActive && g_isScanning && (std::abs(px - g_currentScanX) >= 16 || std::abs(pz - g_currentScanZ) >= 16)) {
             int shiftX = px - g_currentScanX;
             int shiftZ = pz - g_currentScanZ;
             bool isCaveMode = (MapRenderState::currentDimensionId == 1) || MapRenderState::g_caveModeActive;
@@ -4053,19 +4207,8 @@ LL_TYPE_INSTANCE_HOOK(
                 }
                 g_currentScanX = px;
                 g_currentScanZ = pz;
-                MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCaveMode, false, g_textureData, g_mapLightsBack);
-                {
-                    std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                    std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
-                    std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
-                    std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
-                    g_lastRenderX = px;
-                    g_lastRenderZ = pz;
-                    g_textureCenterX = (float)px;
-                    g_textureCenterZ = (float)pz;
-                    g_textureReadyToUpload.store(true);
-                    g_mapDataUpdated.store(true);
-                }
+                MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, isCaveMode, false, g_prefillTexScratch, g_mapLightsBack);
+                CommitBackBuffersToFront(px, pz, true);
                 g_scanPhase = 0;
                 g_scanRadius = 0;
                 g_scanPerimeterIndex = 0;
@@ -4086,24 +4229,17 @@ LL_TYPE_INSTANCE_HOOK(
                     ShiftTextureData(g_textureData, shiftX, shiftZ);
                     g_textureCenterX += (float)shiftX;
                     g_textureCenterZ += (float)shiftZ;
+                    std::memcpy(g_prefillTexScratch, g_textureData, sizeof(g_textureData));
+                    g_bakeGeneration.fetch_add(1, std::memory_order_relaxed);
                 }
                 g_currentScanX += shiftX;
                 g_currentScanZ += shiftZ;
 
                 // [防黑条核心] 立即从缓存填补平移露出的边缘条带 (onlyIfMissing = true) 并写入纹理
-                MapCacheManager::PrefillMapGrid(g_currentScanX, g_currentScanZ, g_mapColorsBack, g_mapHeightsBack, isCaveMode, true, g_textureData, g_mapLightsBack);
+                MapCacheManager::PrefillMapGrid(g_currentScanX, g_currentScanZ, g_mapColorsBack, g_mapHeightsBack, isCaveMode, true, g_prefillTexScratch, g_mapLightsBack);
 
                 // 同步前台缓冲，使小地图纹理中心紧密贴合玩家，彻底杜绝跑图边缘 UV 越界条纹
-                {
-                    std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                    std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
-                    std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
-                    std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
-                    g_lastRenderX = g_currentScanX;
-                    g_lastRenderZ = g_currentScanZ;
-                    g_textureReadyToUpload.store(true);
-                    g_mapDataUpdated.store(true);
-                }
+                CommitBackBuffersToFront(g_currentScanX, g_currentScanZ, true);
 
                 // 优先以玩家新位置为中心重启扫描
                 g_scanPhase = 0;
@@ -4113,171 +4249,9 @@ LL_TYPE_INSTANCE_HOOK(
             }
         }
 
-        // ==================== 洞穴地图检测 ====================
-        // 维度切换时同步该维度对应的洞穴模式类型 (若未单独覆盖则使用 Default Cave Mode Type)
-        if (MapRenderState::g_lastCaveDimensionId != MapRenderState::currentDimensionId) {
-            MapRenderState::g_lastCaveDimensionId = MapRenderState::currentDimensionId;
-            MapRenderState::SyncCaveModeTypeForDimension(MapRenderState::currentDimensionId);
-            MapRenderState::g_caveHasPendingToggle = false;
-        }
-
-        // 检查当前维度是否在洞穴模式允许的维度白名单内
-        bool dimAllowed = MapRenderState::IsCaveModeAllowedInDimension(MapRenderState::currentDimensionId);
-        int effectiveCaveType = dimAllowed ? MapRenderState::g_caveModeType : 0;
-
-        // 当洞穴模式类型在 Layered 与 Full 之间切换时，若当前已在洞穴模式中则立即重启全图扫描
-        static int s_prevEffectiveCaveType = -1;
-        if (s_prevEffectiveCaveType != effectiveCaveType) {
-            bool shouldRestartCaveScan = (s_prevEffectiveCaveType > 0 && effectiveCaveType > 0 && MapRenderState::g_caveModeActive);
-            s_prevEffectiveCaveType = effectiveCaveType;
-            if (shouldRestartCaveScan) {
-                g_currentScanX = px;
-                g_currentScanZ = pz;
-                g_isScanning = true;
-                g_scanPhase = 0;
-                g_scanRadius = 0;
-                g_scanPerimeterIndex = 0;
-                g_scanChunkIndex = 0;
-            }
-        }
-
-        // [下界地图] 下界无天空光照 (hasSkylight=false), 在允许下界洞穴且未关闭时视为洞穴模式
-        if (MapRenderState::currentDimensionId == 1) {
-            MapRenderState::g_caveHasPendingToggle = false;
-            if (effectiveCaveType != 0) {
-                MapRenderState::g_caveModeActive = true;
-                MapRenderState::g_caveStartY = (effectiveCaveType == (int)MapRenderState::CaveModeType::Full) ? 122 : 120;
-            } else {
-                MapRenderState::g_caveModeActive = false;
-            }
-        } else if (g_caveDetectCooldown > 0) {
-            g_caveDetectCooldown--;
-        }
-
-        if (effectiveCaveType != 0 && MapRenderState::currentDimensionId != 1 && g_caveDetectCooldown == 0) {
-            try {
-                if (MapRenderState::g_caveTopYAuto) {
-                    // Auto 模式: 按配置的自动天花板检测尺寸 (Smart / OFF / 1x1..9x9) 检测洞穴，并应用防闪烁计时器
-                    BlockSource* regionPtr = this->getRegion();
-                    if (regionPtr) {
-                        int caveStartY = 0;
-                        bool inCave = DetectCaveStartWithRoofSize(
-                            *regionPtr, px, (int)g_playerY, pz, MapRenderState::g_autoCaveMode, caveStartY);
-                        if (inCave != MapRenderState::g_caveModeActive) {
-                            int toggleDelayMs = std::clamp(MapRenderState::g_caveModeToggleTimer, 0, 5000);
-                            bool canToggleNow = (toggleDelayMs <= 0);
-                            if (!canToggleNow) {
-                                auto nowTp = std::chrono::steady_clock::now();
-                                if (!MapRenderState::g_caveHasPendingToggle || MapRenderState::g_cavePendingTargetState != inCave) {
-                                    MapRenderState::g_caveHasPendingToggle = true;
-                                    MapRenderState::g_cavePendingTargetState = inCave;
-                                    MapRenderState::g_cavePendingSinceTime = nowTp;
-                                } else {
-                                    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                        nowTp - MapRenderState::g_cavePendingSinceTime).count();
-                                    if (elapsedMs >= toggleDelayMs) {
-                                        canToggleNow = true;
-                                    }
-                                }
-                            }
-                            if (canToggleNow) {
-                                MapRenderState::g_caveHasPendingToggle = false;
-                                // [防残留] 洞穴→地表切换时强制触发重扫, 清除缓存中的旧洞穴数据
-                                if (MapRenderState::g_caveModeActive && !inCave) {
-                                    g_ticksSinceScan = 101;
-                                }
-                                MapRenderState::g_caveModeActive = inCave;
-                                if (inCave) {
-                                    MapRenderState::g_caveStartY = caveStartY;
-                                }
-                            }
-                        } else {
-                            MapRenderState::g_caveHasPendingToggle = false;
-                            if (inCave) {
-                                MapRenderState::g_caveStartY = caveStartY;
-                            }
-                        }
-                    }
-                    g_caveDetectCooldown = MapRenderState::g_caveHasPendingToggle ? 1 : 5;
-                } else {
-                    // 手动 Top Y 模式: 始终启用洞穴, 使用用户指定的 Top Y
-                    MapRenderState::g_caveHasPendingToggle = false;
-                    MapRenderState::g_caveModeActive = true;
-                    MapRenderState::g_caveStartY = MapRenderState::g_caveTopY;
-                    g_caveDetectCooldown = 5;
-                }
-            } catch (...) {
-                MapRenderState::g_caveModeActive = false;
-                g_caveDetectCooldown = 5;
-            }
-        } else if (effectiveCaveType == 0 && MapRenderState::currentDimensionId != 1) {
-            // Off 模式或当前维度未列入洞穴白名单: 不启用洞穴渲染
-            MapRenderState::g_caveHasPendingToggle = false;
-            MapRenderState::g_caveModeActive = false;
-            // [防Off模式地表污染] 仍需检测玩家是否在地下洞穴中
-            // 原因: SafeGetSurfaceY 在地下时可能返回洞穴天花板 Y (区块部分加载),
-            //       导致地表扫描读取石头方块, 扫描完成后 UpdateFromScan 永久写入缓存 → 灰石污染
-            // 修复: 检测到地下时中止地表扫描, 保留缓存中的纯净地表数据
-            if (g_caveDetectCooldown == 0) {
-                try {
-                    BlockSource* regionPtr = this->getRegion();
-                    if (regionPtr) {
-                        int detectY = 0;
-                        bool inCave = DetectCaveStart(*regionPtr, px, (int)g_playerY, pz, detectY);
-                        if (inCave && g_isScanning) {
-                            // 玩家在地下但洞穴模式关闭: 中止地表扫描, 防止读取洞穴天花板石头
-                            AbortActiveScanAndPendingWrites();
-                            g_ticksSinceScan = 60;  // ~3秒后重试, 等玩家可能离开洞穴
-                        }
-                    }
-                } catch (...) {}
-                g_caveDetectCooldown = 5;
-            }
-        }
-
-        // [维度切换] 维度变化时立即彻底中止当前扫描与待写缓冲, 避免跨维度数据混合
-        if (g_scanPrevDimension != MapRenderState::currentDimensionId || (g_isScanning && g_scanDimension != MapRenderState::currentDimensionId)) {
-            g_scanPrevDimension = MapRenderState::currentDimensionId;
-            g_scanPrevCaveActive = MapRenderState::g_caveModeActive;  // 同步, 避免下帧再次触发模式切换中止
-            AbortActiveScanAndPendingWrites();
-        }
-
-        // [防地表污染核心修复] 洞穴模式切换时, 立即中止当前进行中的扫描
-        // 原因: 洞穴扫描与地表扫描是 if/else if 互斥分支。若切换发生在扫描中途,
-        //   已扫部分是旧模式数据(如洞穴灰石 alpha=1), 后半段是新模式数据,
-        //   完成后整份混合数据被 UpdateFromScan 写入缓存 → 永久灰黑块污染。
-        // 修复: 检测到 g_caveModeActive 翻转时, 丢弃当前半成品扫描, 下帧重新开始纯模式扫描。
-        if (g_scanPrevCaveActive != MapRenderState::g_caveModeActive) {
-            g_scanPrevCaveActive = MapRenderState::g_caveModeActive;
-            AbortActiveScanAndPendingWrites();
-
-            // [洞穴/地表极速平滑切换] 从对应缓存预填并立即更新前台与纹理，彻底杜绝切换瞬间的黑块与延迟
-            bool newIsCave = MapRenderState::g_caveModeActive;
-            MapCacheManager::PrefillMapGrid(px, pz, g_mapColorsBack, g_mapHeightsBack, newIsCave, false, g_textureData, g_mapLightsBack);
-            {
-                std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                std::memcpy(g_mapColors, g_mapColorsBack, sizeof(g_mapColors));
-                std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
-                std::memcpy(g_mapLights, g_mapLightsBack, sizeof(g_mapLights));
-                g_lastRenderX = px;
-                g_lastRenderZ = pz;
-                g_textureCenterX = (float)px;
-                g_textureCenterZ = (float)pz;
-                g_textureReadyToUpload.store(true);
-                g_mapDataUpdated.store(true);
-            }
-            g_currentScanX = px;
-            g_currentScanZ = pz;
-            g_isScanning = true;
-            g_scanPhase = 0;
-            g_scanRadius = 0;
-            g_scanPerimeterIndex = 0;
-            g_scanChunkIndex = 0;
-        }
-
         // [洞穴扫描] 玩家在地下且洞穴模式启用时, 执行洞穴列扫描代替地表扫描
         // 从 caveStart 向下扫描 caveDepth 格 (或 Full 全深度模式扫描全列)
-        if (g_isScanning && MapRenderState::g_caveModeActive && effectiveCaveType != 0) {
+        if (cacheMatchesActive && g_isScanning && MapRenderState::g_caveModeActive && effectiveCaveType != 0) {
             try {
                 BlockSource* regionPtr = this->getRegion();
                 if (regionPtr) {
@@ -4337,13 +4311,10 @@ LL_TYPE_INSTANCE_HOOK(
                         int chunkStartX = curChunkX << 4;
                         int chunkStartZ = curChunkZ << 4;
 
-                        // 极速跳过未就绪区块，杜绝冗余异常开销
-                        if (!IsChunkReady(region, chunkStartX + 8, (int)g_playerY, chunkStartZ + 8)) {
-                            short probeY = SafeGetSurfaceY(region, chunkStartX + 8, chunkStartZ + 8);
-                            if (probeY <= -64 || probeY == -32000) {
-                                g_scanChunkIndex++;
-                                continue;
-                            }
+                        // 极速跳过未就绪或部分加载区块，杜绝冗余异常开销与黑块覆盖
+                        if (!IsChunkHorizontalSurfaceReady(region, chunkStartX, chunkStartZ, (int)g_playerY)) {
+                            g_scanChunkIndex++;
+                            continue;
                         }
 
                         // [无规则区块历史探测] 洞穴采样区块特征提取
@@ -4373,7 +4344,8 @@ LL_TYPE_INSTANCE_HOOK(
                                 int startY = currentCaveTopY;
                                 if (isFullCaveMode && MapRenderState::currentDimensionId != 1) {
                                     short surfY = SafeGetSurfaceY(region, targetX, targetZ);
-                                    startY = (surfY > -64 && surfY != -32000) ? (int)surfY : 319;
+                                    if (surfY == -32000) continue; // 列未就绪，保留已有地形像素
+                                    startY = (surfY > -64) ? (int)surfY : 319;
                                 }
                                 int scanDepth = currentCaveScanDepth;
 
@@ -4382,14 +4354,16 @@ LL_TYPE_INSTANCE_HOOK(
                                 bool hasWater = false;
 
                                 if (startY > -64 && ScanColumnCave(region, targetX, targetZ, startY, scanDepth, blockName, blockY, depth, hasWater, isFullCaveMode)) {
-                                    g_mapHeightsBack[arrX][arrZ] = (float)blockY;
-                                    AnarchyManager::InspectColumnBlock(targetX, blockY, targetZ, blockName, 0, MapRenderState::currentDimensionId);
-
-                                    // 深洞: 有空气通道但指定深度内无地板，渲染深灰避免泄露地表色
+                                    // 深洞: 有空气通道但指定深度内无地板；若该列已有有效地形像素则保留原地图，绝不用深洞黑灰覆盖已渲染地貌
                                     if (blockName == "__CAVE_DEEPHOLE__") {
-                                        g_mapColorsBack[arrX][arrZ] = mce::Color(0.08f, 0.08f, 0.08f, 1.0f);
-                                        g_mapLightsBack[arrX][arrZ] = 0x00;
+                                        if (g_mapColorsBack[arrX][arrZ].a <= 0.01f) {
+                                            g_mapHeightsBack[arrX][arrZ] = (float)blockY;
+                                            g_mapColorsBack[arrX][arrZ] = mce::Color(0.08f, 0.08f, 0.08f, 1.0f);
+                                            g_mapLightsBack[arrX][arrZ] = 0x00;
+                                        }
                                     } else {
+                                        g_mapHeightsBack[arrX][arrZ] = (float)blockY;
+                                        AnarchyManager::InspectColumnBlock(targetX, blockY, targetZ, blockName, 0, MapRenderState::currentDimensionId);
                                         int intrinsicLight = BlockColorMap::GetIntrinsicBlockLight(blockName);
                                         g_mapLightsBack[arrX][arrZ] = SafeGetPackedLight(region, targetX, blockY + 1, targetZ, intrinsicLight, false);
 
@@ -4507,7 +4481,7 @@ LL_TYPE_INSTANCE_HOOK(
                     }
                 }
             } catch (...) {}
-        } else if (g_isScanning && !MapRenderState::g_caveModeActive) {
+        } else if (cacheMatchesActive && g_isScanning && !MapRenderState::g_caveModeActive) {
         // ==================== 地表扫描 (原有逻辑) ====================
         // 玩家不在洞穴时执行正常地表扫描
         try {
@@ -4524,7 +4498,7 @@ LL_TYPE_INSTANCE_HOOK(
                     // [性能] 记录当前生物群系名称 hash，后续每格计算 cacheKey 时
                     // 直接复用该值，避免重复对 s_biomeName 做 hash（s_biomeName 每 4x4 格才变化一次）
                     static uint64_t s_biomeNameHash = 0;
-                    static mce::Color s_cachedGrass(0,0,0,0), s_cachedFoliage(0,0,0,0), s_cachedWater(0,0,0,0);
+                    static mce::Color s_cachedGrass(0.385f, 0.518f, 0.235f, 1.0f), s_cachedFoliage(0.22f, 0.38f, 0.15f, 1.0f), s_cachedWater(0.18f, 0.38f, 0.85f, 1.0f);
 
                     auto scanStartTime = std::chrono::high_resolution_clock::now();
                     bool timeBudgetExceeded = false;
@@ -4550,13 +4524,10 @@ LL_TYPE_INSTANCE_HOOK(
                         int chunkStartX = curChunkX << 4;
                         int chunkStartZ = curChunkZ << 4;
 
-                        // 极速跳过未就绪区块，杜绝冗余异常开销
-                        if (!IsChunkReady(region, chunkStartX + 8, (int)g_playerY, chunkStartZ + 8)) {
-                            short probeY = SafeGetSurfaceY(region, chunkStartX + 8, chunkStartZ + 8);
-                            if (probeY <= -64 || probeY == -32000) {
-                                g_scanChunkIndex++;
-                                continue;
-                            }
+                        // 极速跳过未就绪或部分加载区块，杜绝冗余异常开销与黑块覆盖
+                        if (!IsChunkHorizontalSurfaceReady(region, chunkStartX, chunkStartZ, (int)g_playerY)) {
+                            g_scanChunkIndex++;
+                            continue;
                         }
 
                         // [无规则区块历史探测] 地表采样区块特征提取
@@ -4597,11 +4568,18 @@ LL_TYPE_INSTANCE_HOOK(
                             if (topY > -64 && topY < 320) {
                                 int highestLightSampleY = (int)topY;
                                 int maxIntrinsicLight = 0;
+                                bool columnHadException = false;
 
-                                g_mapHeightsBack[arrX][arrZ] = (float)topY;
-                                Block const& block = region.getBlock(BlockPos(targetX, topY - 1, targetZ));
-                                Block const* currentBlockPtr = &block;
-                                std::string blockName = currentBlockPtr->getTypeName();
+                                float sampleHeight = (float)topY;
+                                Block const* currentBlockPtr = nullptr;
+                                std::string blockName;
+                                try {
+                                    Block const& block = region.getBlock(BlockPos(targetX, topY - 1, targetZ));
+                                    currentBlockPtr = &block;
+                                    blockName = currentBlockPtr->getTypeName();
+                                } catch (...) {
+                                    continue;
+                                }
                                 AnarchyManager::InspectColumnBlock(targetX, topY - 1, targetZ, blockName, currentBlockPtr->getData(), MapRenderState::currentDimensionId);
 
                                 // [屏障/隐形方块/禁用染色玻璃/禁用花朵向下穿透]
@@ -4615,23 +4593,43 @@ LL_TYPE_INSTANCE_HOOK(
                                         currentBlockPtr = &region.getBlock(BlockPos(targetX, topY - 1, targetZ));
                                         blockName = currentBlockPtr->getTypeName();
                                     } catch (...) {
+                                        columnHadException = true;
                                         break;
                                     }
                                 }
-                                g_mapHeightsBack[arrX][arrZ] = (float)topY;
+                                if (columnHadException) {
+                                    continue;
+                                }
+                                sampleHeight = (float)topY;
+
+                                // [防部分加载切片覆盖] 若此前缓存或后台已有明显更高的地表高度，先验证原高度切片是否已就绪；
+                                // 若上层切片仍未下发 (SafeGetBlockName 返回 false)，绝不用底层暗色岩层/深板岩覆盖原地图！
+                                if (g_mapColorsBack[arrX][arrZ].a > 0.01f &&
+                                    g_mapHeightsBack[arrX][arrZ] > (float)topY + 15.0f &&
+                                    g_mapHeightsBack[arrX][arrZ] < 320.0f) {
+                                    std::string probeSurfName;
+                                    int16_t prevCachedY = (int16_t)g_mapHeightsBack[arrX][arrZ];
+                                    if (!SafeGetBlockName(region, targetX, prevCachedY - 1, targetZ, probeSurfName)) {
+                                        continue;
+                                    }
+                                }
 
                                 // [防地表灰石污染] 检测到石头类方块时, 回退查缓存地表Y重新读取
                                 if (IsStoneLikeBlock(blockName)) {
                                     int16_t cachedY = MapCacheManager::GetCachedSurfaceHeight(targetX, targetZ);
                                     if (cachedY != MapCacheManager::HEIGHT_UNKNOWN && cachedY > (int16_t)topY + 15) {
                                         std::string surfName;
-                                        if (SafeGetBlockName(region, targetX, cachedY - 1, targetZ, surfName) && !surfName.empty()) {
-                                            topY = cachedY;
-                                            g_mapHeightsBack[arrX][arrZ] = (float)topY;
-                                            blockName = surfName;
-                                            try {
-                                                currentBlockPtr = &region.getBlock(BlockPos(targetX, cachedY - 1, targetZ));
-                                            } catch (...) {}
+                                        if (SafeGetBlockName(region, targetX, cachedY - 1, targetZ, surfName)) {
+                                            if (!surfName.empty()) {
+                                                topY = cachedY;
+                                                sampleHeight = (float)topY;
+                                                blockName = surfName;
+                                                try {
+                                                    currentBlockPtr = &region.getBlock(BlockPos(targetX, cachedY - 1, targetZ));
+                                                } catch (...) {}
+                                            }
+                                        } else if (g_mapColorsBack[arrX][arrZ].a > 0.01f) {
+                                            continue;
                                         }
                                     }
                                 }
@@ -4718,17 +4716,21 @@ LL_TYPE_INSTANCE_HOOK(
                                         blockName = currentBlockPtr->getTypeName();
                                         AnarchyManager::InspectColumnBlock(targetX, floorY, targetZ, blockName, currentBlockPtr->getData(), MapRenderState::currentDimensionId);
                                     } catch (...) {
+                                        columnHadException = true;
                                         break;
                                     }
                                 }
+                                if (columnHadException) {
+                                    continue;
+                                }
 
-                                // 更新用于地貌阴影计算的高度值
+                                // 更新用于地貌阴影计算的高度值（延迟至 finalColor 有效后再写入缓冲）
                                 if (waterDepth > 0) {
-                                    g_mapHeightsBack[arrX][arrZ] = (float)floorY;
+                                    sampleHeight = (float)floorY;
                                 } else if (MapRenderState::adjustHeightForShortBlocks && MapRenderState::IsShortBlock(blockName)) {
-                                    g_mapHeightsBack[arrX][arrZ] = (float)floorY;
+                                    sampleHeight = (float)floorY;
                                 } else {
-                                    g_mapHeightsBack[arrX][arrZ] = (float)(floorY + 1);
+                                    sampleHeight = (float)(floorY + 1);
                                 }
 
                                 // 更新生物群系染色缓存 (4x4 网格)
@@ -4849,20 +4851,34 @@ LL_TYPE_INSTANCE_HOOK(
                                 }
 
                                 if (finalColor.a > 0.01f) {
-                                    g_mapColorsBack[arrX][arrZ] = finalColor;
-
                                     // 6. 采样方块光照与天空光照 (供大地图/小地图光照与昼夜系统使用)
                                     int floorIntrinsic = BlockColorMap::GetIntrinsicBlockLight(blockName);
                                     if (floorIntrinsic > maxIntrinsicLight) maxIntrinsicLight = floorIntrinsic;
                                     uint8_t lightFloor = SafeGetPackedLight(region, targetX, std::clamp(floorY + 1, -64, 319), targetZ, maxIntrinsicLight, true);
+                                    uint8_t sampledLight = lightFloor;
                                     if (waterDepth > 0 || overlayCount > 0) {
                                         uint8_t lightTop = SafeGetPackedLight(region, targetX, std::clamp(highestLightSampleY, -64, 319), targetZ, maxIntrinsicLight, true);
                                         int skyMax = std::max((lightFloor >> 4) & 0x0F, (lightTop >> 4) & 0x0F);
                                         int blkMax = std::max(lightFloor & 0x0F, lightTop & 0x0F);
-                                        g_mapLightsBack[arrX][arrZ] = (uint8_t)((skyMax << 4) | blkMax);
-                                    } else {
-                                        g_mapLightsBack[arrX][arrZ] = lightFloor;
+                                        sampledLight = (uint8_t)((skyMax << 4) | blkMax);
                                     }
+
+                                    // [防未初始化光照黑块] 传送到刚下发区块时客户端天光可能尚未完成计算 (sky=0, block=0)；
+                                    // 若露天最高格上方空气亦为 0x00，绝不用未就绪暗光覆盖正常地貌，保底采用历史有效光照或默认天光。
+                                    if (sampledLight == 0x00 &&
+                                        (MapRenderState::currentDimensionId == 0 || MapRenderState::currentDimensionId == 2)) {
+                                        uint8_t skyAbove = SafeGetPackedLight(region, targetX, std::clamp(highestLightSampleY + 1, -64, 319), targetZ, 0, true);
+                                        if (skyAbove == 0x00) {
+                                            if (g_mapColorsBack[arrX][arrZ].a > 0.01f) {
+                                                continue;
+                                            }
+                                            sampledLight = 0xF0;
+                                        }
+                                    }
+
+                                    g_mapColorsBack[arrX][arrZ] = finalColor;
+                                    g_mapHeightsBack[arrX][arrZ] = sampleHeight;
+                                    g_mapLightsBack[arrX][arrZ] = sampledLight;
                                 } else if (g_mapColorsBack[arrX][arrZ].a <= 0.01f) {
                                     g_mapColorsBack[arrX][arrZ] = mce::Color(0.0f, 0.0f, 0.0f, 0.0f);
                                 }

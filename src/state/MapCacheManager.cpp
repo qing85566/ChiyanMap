@@ -404,23 +404,45 @@ namespace MapCacheManager {
         return true;
     }
 
-    bool SaveRegionToFile(const std::string& filePath, const RegionData& reg) {
+    static bool WriteRegionFileAtomic(const std::string& filePath, const RegionData& reg) {
         try {
-            std::filesystem::path p(filePath);
-            if (p.has_parent_path()) {
+            std::filesystem::path dstPath(reinterpret_cast<const char8_t*>(filePath.c_str()));
+            if (dstPath.has_parent_path()) {
                 std::error_code ec;
-                std::filesystem::create_directories(p.parent_path(), ec);
+                std::filesystem::create_directories(dstPath.parent_path(), ec);
             }
-            std::ofstream out(filePath, std::ios::binary);
+            std::string tmpStr = filePath + ".tmp";
+            std::filesystem::path tmpPath(reinterpret_cast<const char8_t*>(tmpStr.c_str()));
+            std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
             if (!out) return false;
             out.write((const char*)reg.colors, sizeof(reg.colors));
             out.write((const char*)reg.heights, sizeof(reg.heights));
             WriteBiomeSection(out, reg);
             out.write((const char*)reg.lightLevels, sizeof(reg.lightLevels));
+            out.flush();
+            bool ok = !out.fail();
+            out.close();
+            if (!ok) {
+                std::error_code ec;
+                std::filesystem::remove(tmpPath, ec);
+                return false;
+            }
+            if (!MoveFileExW(tmpPath.wstring().c_str(), dstPath.wstring().c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                std::error_code ec;
+                std::filesystem::rename(tmpPath, dstPath, ec);
+                if (ec) {
+                    std::filesystem::remove(tmpPath, ec);
+                    return false;
+                }
+            }
             return true;
         } catch (...) {
             return false;
         }
+    }
+
+    bool SaveRegionToFile(const std::string& filePath, const RegionData& reg) {
+        return WriteRegionFileAtomic(filePath, reg);
     }
 
     void RegisterExternalSavedRegion(uint64_t hash, int rx, int rz, bool isCave, const RegionData* updatedData) {
@@ -546,15 +568,7 @@ namespace MapCacheManager {
                     }
 
                     std::string filePath = dir + "region_" + std::to_string(rx) + "_" + std::to_string(rz) + ".bin";
-                    std::ofstream out(filePath, std::ios::binary);
-                    if (out) {
-                        out.write((char*)item.second.colors, sizeof(item.second.colors));
-                        out.write((char*)item.second.heights, sizeof(item.second.heights));
-                        // [新增] 生物群系段
-                        WriteBiomeSection(out, item.second);
-                        // [新增] 光照数据段
-                        out.write((char*)item.second.lightLevels, sizeof(item.second.lightLevels));
-                    }
+                    WriteRegionFileAtomic(filePath, item.second);
                 }
 
                 // 通道 3：[Max Loaded Regions] 当内存驻留 RegionData 数量超过上限时，按 LRU 淘汰最久未访问的已落盘区域
@@ -796,18 +810,8 @@ namespace MapCacheManager {
                     }
 
                     if (safeToSave && !dir.empty()) {
-                        std::error_code ec;
-                        std::filesystem::create_directories(dir, ec);
                         std::string filePath = dir + "region_" + std::to_string(rx) + "_" + std::to_string(rz) + ".bin";
-                        std::ofstream out(filePath, std::ios::binary);
-                        if (out) {
-                            out.write((char*)pair.second->colors, sizeof(pair.second->colors));
-                            out.write((char*)pair.second->heights, sizeof(pair.second->heights));
-                            // [新增] 生物群系段
-                            WriteBiomeSection(out, *pair.second);
-                            // [新增] 光照数据段
-                            out.write((char*)pair.second->lightLevels, sizeof(pair.second->lightLevels));
-                        }
+                        WriteRegionFileAtomic(filePath, *pair.second);
                     }
                 }
                 if (pair.second) delete pair.second;
@@ -1042,16 +1046,8 @@ namespace MapCacheManager {
                         if (dir.find("dim_0") != std::string::npos || dir.find("dim_1") != std::string::npos) safeToSave = false;
                     }
                     if (safeToSave && !dir.empty()) {
-                        std::error_code ec;
-                        std::filesystem::create_directories(dir, ec);
                         std::string filePath = dir + "region_" + std::to_string(rx) + "_" + std::to_string(rz) + ".bin";
-                        std::ofstream out(filePath, std::ios::binary);
-                        if (out) {
-                            out.write((char*)pair.second->colors, sizeof(pair.second->colors));
-                            out.write((char*)pair.second->heights, sizeof(pair.second->heights));
-                            WriteBiomeSection(out, *pair.second);
-                            out.write((char*)pair.second->lightLevels, sizeof(pair.second->lightLevels));
-                        }
+                        WriteRegionFileAtomic(filePath, *pair.second);
                     }
                 }
             }
@@ -1462,7 +1458,7 @@ namespace MapCacheManager {
                     } else {
                         // 磁盘存在但尚未加载到内存中，异步排队加载
                         if (it == g_loadedRegions.end()) {
-                            if (g_loadQueue.size() < 256) {
+                            if (g_loadQueue.size() < 2048) {
                                 g_loadedRegions[childHash] = nullptr;
                                 g_loadQueue.push_back(childHash);
                             }
@@ -1479,9 +1475,9 @@ namespace MapCacheManager {
             return true;
         }
 
-        // 2. 关键防护：若该分支在磁盘上存在文件，但内存中尚未加载出任何一个区域，
-        // 暂不生成纯透明贴图，等待后台 IOWorker 读取至少一个区域后再行烘焙
-        if (loadedCount == 0) {
+        // 2. 关键防护：只要该分支仍有子区域尚未从磁盘加载进内存，暂不烘焙残缺分支纹理，
+        // 避免将未就绪的子区域置零成黑色块覆盖原有正常地形，等待 IOWorker 全部加载后再烘焙。
+        if (loadedCount == 0 || loadedCount < existingCount) {
             return false;
         }
 
@@ -1599,10 +1595,15 @@ namespace MapCacheManager {
     void PopDirtyTextureHashes(std::vector<uint64_t>& outHashes, size_t maxCount) {
         std::lock_guard<std::mutex> lock(g_cacheMutex);
         outHashes.clear();
-        auto it = s_dirtyTextureHashes.begin();
-        while (it != s_dirtyTextureHashes.end() && outHashes.size() < maxCount) {
-            outHashes.push_back(*it);
-            ++it;
+        for (auto it = s_dirtyTextureHashes.begin(); it != s_dirtyTextureHashes.end() && outHashes.size() < maxCount; ) {
+            uint64_t hash = *it;
+            auto regIt = g_loadedRegions.find(hash);
+            if (regIt == g_loadedRegions.end() || regIt->second == nullptr) {
+                it = s_dirtyTextureHashes.erase(it);
+            } else {
+                outHashes.push_back(hash);
+                ++it;
+            }
         }
     }
 
@@ -1621,15 +1622,8 @@ namespace MapCacheManager {
                 if (regDim == 1 && (dir.find("dim_0") != std::string::npos || dir.find("dim_2") != std::string::npos)) safeToSave = false;
                 if (regDim == 2 && (dir.find("dim_0") != std::string::npos || dir.find("dim_1") != std::string::npos)) safeToSave = false;
                 if (safeToSave && !dir.empty()) {
-                    std::error_code ec;
-                    std::filesystem::create_directories(dir, ec);
                     std::string filePath = dir + "region_" + std::to_string(rx) + "_" + std::to_string(rz) + ".bin";
-                    std::ofstream out(filePath, std::ios::binary);
-                    if (out) {
-                        out.write((char*)pair.second->colors, sizeof(pair.second->colors));
-                        out.write((char*)pair.second->heights, sizeof(pair.second->heights));
-                        WriteBiomeSection(out, *pair.second);
-                        out.write((char*)pair.second->lightLevels, sizeof(pair.second->lightLevels));
+                    if (WriteRegionFileAtomic(filePath, *pair.second)) {
                         pair.second->dirty = false;
                     }
                 }
@@ -1845,6 +1839,7 @@ namespace MapCacheManager {
                 newRegion->textureDirty = true;
                 newRegion->dimId = s_currentLoadedDimId;
                 newRegion->saveDir = dir;
+                newRegion->lastAccessTick = g_accessTickCounter.fetch_add(1, std::memory_order_relaxed);
                 g_loadedRegions[hash] = newRegion;
                 s_existingRegionFiles.insert(hash);
                 s_dirtyTextureHashes.insert(hash);
@@ -2123,7 +2118,10 @@ namespace MapCacheManager {
                         newRegion->textureDirty = true;
                         newRegion->dimId = s_currentLoadedDimId;
                         newRegion->saveDir = dir;
+                        newRegion->lastAccessTick = g_accessTickCounter.fetch_add(1, std::memory_order_relaxed);
                         g_loadedRegions[hash] = newRegion;
+                        s_existingRegionFiles.insert(hash);
+                        s_dirtyTextureHashes.insert(hash);
                         region = newRegion;
                     } else {
                         delete newRegion;

@@ -1671,6 +1671,7 @@ namespace DX11Hook {
             }
 
             float centerX, centerZ;
+            uint64_t bakeGen = 0;
             {
                 std::lock_guard<std::mutex> lock(g_mapDataMutex);
                 std::memcpy(localColors, g_mapColors, sizeof(localColors));
@@ -1678,6 +1679,7 @@ namespace DX11Hook {
                 std::memcpy(localLights, g_mapLights, sizeof(localLights));
                 centerX = static_cast<float>(g_lastRenderX);
                 centerZ = static_cast<float>(g_lastRenderZ);
+                bakeGen = g_bakeGeneration.load(std::memory_order_relaxed);
             }
 
             bool isCave = (MapRenderState::currentDimensionId == 1 || MapRenderState::g_caveModeActive);
@@ -1722,10 +1724,12 @@ namespace DX11Hook {
 
             {
                 std::lock_guard<std::mutex> lock(g_mapDataMutex);
-                std::memcpy(g_textureData, bakedData, sizeof(bakedData));
-                g_textureCenterX = centerX;
-                g_textureCenterZ = centerZ;
-                g_textureReadyToUpload.store(true);
+                if (g_bakeGeneration.load(std::memory_order_relaxed) == bakeGen) {
+                    std::memcpy(g_textureData, bakedData, sizeof(bakedData));
+                    g_textureCenterX = centerX;
+                    g_textureCenterZ = centerZ;
+                    g_textureReadyToUpload.store(true);
+                }
             }
             g_textureBaking.store(false);
         }
@@ -14916,6 +14920,7 @@ namespace DX11Hook {
                         } else if (MapCacheManager::GetLoadedDimensionId() != MapRenderState::currentDimensionId && !MapRenderState::currentWorldId.empty()) {
                             MapCacheManager::SwitchWorld(MapRenderState::currentWorldId, MapRenderState::currentDimensionId);
                             MapRenderState::clearGPUCache.store(true);
+                            MapRenderState::forceRescan.store(true);
                         }
 
                         // 大地图关闭：若曾切换到其他地图实例浏览，切回玩家当前活动地图
@@ -14923,6 +14928,7 @@ namespace DX11Hook {
                             MapCacheManager::SwitchMap(MultiworldManager::GetActiveMapId());
                             WaypointManager::SwitchMap(MultiworldManager::GetActiveMapId());
                             MultiworldManager::SetViewedMapId(MultiworldManager::GetActiveMapId());
+                            MapRenderState::forceRescan.store(true);
                         }
 
                         MapRenderState::bigMapViewDimensionId = -999;
@@ -14936,6 +14942,7 @@ namespace DX11Hook {
                             MapRenderState::currentDimensionId >= 0 && MapRenderState::currentDimensionId <= 2) {
                             MapCacheManager::SwitchWorld(MapRenderState::currentWorldId, MapRenderState::currentDimensionId);
                             MapRenderState::clearGPUCache.store(true);
+                            MapRenderState::forceRescan.store(true);
                             MapRenderState::bigMapViewDimensionId = -999;
                             MapRenderState::bigMapOverworldCave = false;
                         }
@@ -14945,6 +14952,7 @@ namespace DX11Hook {
                             MapCacheManager::SwitchMap(MultiworldManager::GetActiveMapId());
                             WaypointManager::SwitchMap(MultiworldManager::GetActiveMapId());
                             MultiworldManager::SetViewedMapId(MultiworldManager::GetActiveMapId());
+                            MapRenderState::forceRescan.store(true);
                         }
                     }
                     RenderImGuiMiniMap();

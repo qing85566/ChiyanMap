@@ -1226,4 +1226,5 @@ inline uint8_t g_textureData[MAP_DATA_SIZE * MAP_DATA_SIZE * 4];
 inline float g_textureCenterX = 0.0f;
 inline float g_textureCenterZ = 0.0f;
 inline std::atomic<bool> g_textureReadyToUpload{false};
+inline std::atomic<uint64_t> g_bakeGeneration{1};
 
