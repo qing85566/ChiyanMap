@@ -8,7 +8,8 @@
     "description": "A map mod for Minecraft Bedrock Edition",
     "tags": [
       "platform:levilamina",
-      "type:mod"
+      "type:mod",
+      "utility"
     ],
     "avatar_url": "https://avatars.githubusercontent.com/u/41941729"
   },
