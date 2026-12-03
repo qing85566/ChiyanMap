@@ -222,6 +222,9 @@ namespace DX11Hook {
     typedef HRESULT(__stdcall* Present1_t)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
     typedef HRESULT(__stdcall* ResizeBuffers_t)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
     typedef void(__stdcall* ExecuteCommandLists_t)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+    typedef HRESULT(__stdcall* CreateSwapChain_t)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
+    typedef HRESULT(__stdcall* CreateSwapChainForHwnd_t)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
+    typedef HRESULT(__stdcall* CreateSwapChainForCoreWindow_t)(IDXGIFactory2*, IUnknown*, IUnknown*, const DXGI_SWAP_CHAIN_DESC1*, IDXGIOutput*, IDXGISwapChain1**);
 
     struct PermanentHook {
         alignas(safetyhook::InlineHook) uint8_t m_storage[sizeof(safetyhook::InlineHook)]{};
@@ -265,6 +268,9 @@ namespace DX11Hook {
     inline PermanentHook g_hookPresent1;
     inline PermanentHook g_hookResizeBuffers;
     inline PermanentHook g_hookExecuteCommandLists;
+    inline PermanentHook g_hookCreateSwapChain;
+    inline PermanentHook g_hookCreateSwapChainForHwnd;
+    inline PermanentHook g_hookCreateSwapChainForCoreWindow;
 
     inline ID3D11Device* g_pd3dDevice = nullptr;
     inline ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
@@ -273,8 +279,88 @@ namespace DX11Hook {
     // Release，必须原子化：重复 AddRef 会让退出期引用计数无法归零，使游戏 D3D12
     // 命令队列在 arke.dll 静态析构时仍处于半绑定状态。
     inline std::atomic<ID3D12CommandQueue*> g_pGameCommandQueue{nullptr};
+    inline ID3D12Device* g_pBoundD3D12Device = nullptr;
+    inline IDXGISwapChain* g_pTargetSwapChain = nullptr;
     inline ID3D11SamplerState* g_pPointSampler = nullptr;
     inline ID3D11SamplerState* g_pLinearSampler = nullptr;
+
+    // 精确记录 CreateSwapChain* 绑定的 (IDXGISwapChain* -> ID3D12CommandQueue*)，
+    // 以及 hkExecuteCommandLists 兜底观察到的最近 DIRECT 队列（无额外 AddRef，仅在匹配成功后 AddRef）。
+    inline std::mutex g_swapChainQueueMutex;
+    inline std::unordered_map<IDXGISwapChain*, ID3D12CommandQueue*> g_swapChainQueues;
+    inline thread_local ID3D12CommandQueue* tl_lastDirectQueue = nullptr;
+    inline constexpr size_t MAX_RECENT_DIRECT_QUEUES = 8;
+    inline std::atomic<ID3D12CommandQueue*> g_recentDirectQueues[MAX_RECENT_DIRECT_QUEUES] = {};
+    inline std::atomic<size_t> g_recentDirectQueueCursor{0};
+
+    inline void RecordSwapChainCommandQueue(IUnknown* pDeviceOrQueue, IDXGISwapChain* pSwapChain) {
+        if (!pDeviceOrQueue || !pSwapChain) return;
+        ID3D12CommandQueue* pQueue = nullptr;
+        if (SUCCEEDED(pDeviceOrQueue->QueryInterface(__uuidof(ID3D12CommandQueue), (void**)&pQueue)) && pQueue) {
+            D3D12_COMMAND_QUEUE_DESC desc = pQueue->GetDesc();
+            if (desc.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+                std::lock_guard<std::mutex> lock(g_swapChainQueueMutex);
+                auto it = g_swapChainQueues.find(pSwapChain);
+                if (it != g_swapChainQueues.end()) {
+                    if (it->second == pQueue) {
+                        pQueue->Release();
+                        return;
+                    }
+                    if (it->second) it->second->Release();
+                    it->second = pQueue; // 转移 QueryInterface 的引用
+                } else {
+                    g_swapChainQueues.emplace(pSwapChain, pQueue); // 转移 QueryInterface 的引用
+                }
+                return;
+            }
+            pQueue->Release();
+        }
+    }
+
+    inline bool IsQueueFromDevice(ID3D12CommandQueue* pQueue, ID3D12Device* pTargetDevice) {
+        if (!pQueue || !pTargetDevice) return false;
+        ID3D12Device* pQueueDevice = nullptr;
+        bool match = false;
+        if (SUCCEEDED(pQueue->GetDevice(__uuidof(ID3D12Device), (void**)&pQueueDevice)) && pQueueDevice) {
+            match = (pQueueDevice == pTargetDevice);
+            pQueueDevice->Release();
+        }
+        return match;
+    }
+
+    inline ID3D12CommandQueue* ResolveSwapChainCommandQueue(IDXGISwapChain* pSwapChain, ID3D12Device* pTargetDevice) {
+        if (!pSwapChain || !pTargetDevice) return nullptr;
+
+        // 1. 优先使用 CreateSwapChain* 时精确捕获的队列
+        {
+            std::lock_guard<std::mutex> lock(g_swapChainQueueMutex);
+            auto it = g_swapChainQueues.find(pSwapChain);
+            if (it != g_swapChainQueues.end() && it->second && IsQueueFromDevice(it->second, pTargetDevice)) {
+                it->second->AddRef();
+                return it->second;
+            }
+        }
+
+        // 2. 其次使用当前渲染线程在 Present 之前刚刚提交命令的 DIRECT 队列
+        if (ID3D12CommandQueue* tlQueue = tl_lastDirectQueue) {
+            if (IsQueueFromDevice(tlQueue, pTargetDevice)) {
+                tlQueue->AddRef();
+                return tlQueue;
+            }
+        }
+
+        // 3. 回退到全局最近观察到的同设备 DIRECT 队列
+        size_t cursor = g_recentDirectQueueCursor.load(std::memory_order_acquire);
+        for (size_t i = 0; i < MAX_RECENT_DIRECT_QUEUES; ++i) {
+            size_t idx = (cursor + MAX_RECENT_DIRECT_QUEUES - 1 - i) % MAX_RECENT_DIRECT_QUEUES;
+            ID3D12CommandQueue* q = g_recentDirectQueues[idx].load(std::memory_order_acquire);
+            if (q && IsQueueFromDevice(q, pTargetDevice)) {
+                q->AddRef();
+                return q;
+            }
+        }
+        return nullptr;
+    }
 
     inline HWND g_hWnd = nullptr;
     inline WNDPROC oWndProc = nullptr;
@@ -773,10 +859,49 @@ namespace DX11Hook {
         if (auto* queue = g_pGameCommandQueue.exchange(nullptr, std::memory_order_acq_rel)) {
             queue->Release();
         }
+        if (g_pBoundD3D12Device) {
+            g_pBoundD3D12Device->Release();
+            g_pBoundD3D12Device = nullptr;
+        }
+        g_pTargetSwapChain = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_swapChainQueueMutex);
+            for (auto& kv : g_swapChainQueues) {
+                if (kv.second) kv.second->Release();
+            }
+            g_swapChainQueues.clear();
+        }
+    }
+
+    inline HRESULT __stdcall hkCreateSwapChain(IDXGIFactory* pFactory, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc, IDXGISwapChain** ppSwapChain) {
+        HRESULT hr = g_hookCreateSwapChain.call<HRESULT>(pFactory, pDevice, pDesc, ppSwapChain);
+        if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain && !MapRenderState::g_isShuttingDown.load()) {
+            RecordSwapChainCommandQueue(pDevice, *ppSwapChain);
+        }
+        return hr;
+    }
+
+    inline HRESULT __stdcall hkCreateSwapChainForHwnd(IDXGIFactory2* pFactory, IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFullscreenDesc, IDXGIOutput* pRestrictToOutput, IDXGISwapChain1** ppSwapChain) {
+        HRESULT hr = g_hookCreateSwapChainForHwnd.call<HRESULT>(pFactory, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
+        if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain && !MapRenderState::g_isShuttingDown.load()) {
+            RecordSwapChainCommandQueue(pDevice, *ppSwapChain);
+        }
+        return hr;
+    }
+
+    inline HRESULT __stdcall hkCreateSwapChainForCoreWindow(IDXGIFactory2* pFactory, IUnknown* pDevice, IUnknown* pWindow, const DXGI_SWAP_CHAIN_DESC1* pDesc, IDXGIOutput* pRestrictToOutput, IDXGISwapChain1** ppSwapChain) {
+        HRESULT hr = g_hookCreateSwapChainForCoreWindow.call<HRESULT>(pFactory, pDevice, pWindow, pDesc, pRestrictToOutput, ppSwapChain);
+        if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain && !MapRenderState::g_isShuttingDown.load()) {
+            RecordSwapChainCommandQueue(pDevice, *ppSwapChain);
+        }
+        return hr;
     }
 
     inline HRESULT __stdcall hkResizeBuffers(IDXGISwapChain* pSwapChain, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags) {
         if (MapRenderState::g_isShuttingDown.load()) {
+            return g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
+        }
+        if (g_pTargetSwapChain && pSwapChain != g_pTargetSwapChain) {
             return g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
         }
         // [性能] ResizeBuffers 会使所有后备缓冲失效，必须释放缓存的包装资源 + RTV，
@@ -784,6 +909,9 @@ namespace DX11Hook {
         InvalidateCachedWrappedResources();
         if (g_imguiInitialized) {
             ImGui_ImplDX11_InvalidateDeviceObjects();
+            if (g_pd3dDeviceContext) {
+                g_pd3dDeviceContext->Flush();
+            }
         }
 
         HRESULT hr = g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
@@ -798,16 +926,20 @@ namespace DX11Hook {
         if (MapRenderState::g_isShuttingDown.load()) {
             return g_hookExecuteCommandLists.call<void>(pQueue, NumCommandLists, ppCommandLists);
         }
-        if (!g_pGameCommandQueue.load(std::memory_order_acquire) && pQueue) {
+        if (!g_imguiInitialized && pQueue) {
             D3D12_COMMAND_QUEUE_DESC desc = pQueue->GetDesc();
             if (desc.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
-                // 多个渲染线程可能同时首次提交命令。只允许一个线程持有队列引用，
-                // 否则重复 AddRef / 指针互相覆盖会留下无法在退出期归零的引用。
-                pQueue->AddRef();
-                ID3D12CommandQueue* expected = nullptr;
-                if (!g_pGameCommandQueue.compare_exchange_strong(
-                        expected, pQueue, std::memory_order_release, std::memory_order_relaxed)) {
-                    pQueue->Release();
+                tl_lastDirectQueue = pQueue;
+                bool alreadyRecorded = false;
+                for (size_t i = 0; i < MAX_RECENT_DIRECT_QUEUES; ++i) {
+                    if (g_recentDirectQueues[i].load(std::memory_order_relaxed) == pQueue) {
+                        alreadyRecorded = true;
+                        break;
+                    }
+                }
+                if (!alreadyRecorded) {
+                    size_t slot = g_recentDirectQueueCursor.fetch_add(1, std::memory_order_relaxed) % MAX_RECENT_DIRECT_QUEUES;
+                    g_recentDirectQueues[slot].store(pQueue, std::memory_order_release);
                 }
             }
         }
@@ -14668,28 +14800,86 @@ namespace DX11Hook {
             return;
         }
 
-        static bool initAttempted = false; 
-        if (!g_imguiInitialized && !initAttempted) {
+        if (g_imguiInitialized && g_pTargetSwapChain && pSwapChain != g_pTargetSwapChain) {
+            DXGI_SWAP_CHAIN_DESC scDesc = {};
+            if (FAILED(pSwapChain->GetDesc(&scDesc)) || scDesc.OutputWindow != g_hWnd) {
+                return;
+            }
+            if (g_d3d11On12Device && g_pBoundD3D12Device) {
+                ID3D12Device* curD12 = nullptr;
+                bool sameDev = SUCCEEDED(pSwapChain->GetDevice(__uuidof(ID3D12Device), (void**)&curD12)) && curD12 == g_pBoundD3D12Device;
+                if (curD12) curD12->Release();
+                if (!sameDev) return;
+            }
+            g_pTargetSwapChain = pSwapChain;
+        }
+
+        static int s_initFailCount = 0;
+        static int s_initCooldown = 0;
+        if (!g_imguiInitialized) {
+            if (s_initFailCount >= 10) return;
+            if (s_initCooldown > 0) {
+                --s_initCooldown;
+                return;
+            }
+
+            DXGI_SWAP_CHAIN_DESC sd = {};
+            if (FAILED(pSwapChain->GetDesc(&sd)) || !sd.OutputWindow || !IsWindow(sd.OutputWindow)) {
+                return;
+            }
+
             HRESULT hr11 = pSwapChain->GetDevice(__uuidof(ID3D11Device), (void**)&g_pd3dDevice);
-            if (SUCCEEDED(hr11)) {
-                initAttempted = true;
+            if (SUCCEEDED(hr11) && g_pd3dDevice) {
                 g_pd3dDevice->GetImmediateContext(&g_pd3dDeviceContext);
             } else {
-                ID3D12CommandQueue* pGameQueue = g_pGameCommandQueue.load(std::memory_order_acquire);
-                if (!pGameQueue) { return; }
-                initAttempted = true;
                 ID3D12Device* pD3D12Device = nullptr;
-                if (SUCCEEDED(pSwapChain->GetDevice(__uuidof(ID3D12Device), (void**)&pD3D12Device))) {
-                    if (SUCCEEDED(D3D11On12CreateDevice(pD3D12Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, (IUnknown**)&pGameQueue, 1, 0, &g_pd3dDevice, &g_pd3dDeviceContext, nullptr))) {
-                        g_pd3dDevice->QueryInterface(__uuidof(ID3D11On12Device), (void**)&g_d3d11On12Device);
+                if (SUCCEEDED(pSwapChain->GetDevice(__uuidof(ID3D12Device), (void**)&pD3D12Device)) && pD3D12Device) {
+                    ID3D12CommandQueue* pGameQueue = ResolveSwapChainCommandQueue(pSwapChain, pD3D12Device);
+                    if (!pGameQueue) {
+                        pD3D12Device->Release();
+                        return;
+                    }
+                    HRESULT hr11on12 = D3D11On12CreateDevice(
+                        pD3D12Device,
+                        D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                        nullptr,
+                        0,
+                        reinterpret_cast<IUnknown**>(&pGameQueue),
+                        1,
+                        0,
+                        &g_pd3dDevice,
+                        &g_pd3dDeviceContext,
+                        nullptr
+                    );
+                    if (SUCCEEDED(hr11on12) && g_pd3dDevice && g_pd3dDeviceContext) {
+                        if (SUCCEEDED(g_pd3dDevice->QueryInterface(__uuidof(ID3D11On12Device), (void**)&g_d3d11On12Device)) && g_d3d11On12Device) {
+                            ID3D12CommandQueue* expected = nullptr;
+                            if (!g_pGameCommandQueue.compare_exchange_strong(
+                                    expected, pGameQueue, std::memory_order_release, std::memory_order_relaxed)) {
+                                pGameQueue->Release();
+                            }
+                            g_pBoundD3D12Device = pD3D12Device;
+                            g_pBoundD3D12Device->AddRef();
+                        } else {
+                            if (g_pd3dDeviceContext) { g_pd3dDeviceContext->Release(); g_pd3dDeviceContext = nullptr; }
+                            if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
+                            pGameQueue->Release();
+                            ++s_initFailCount;
+                            s_initCooldown = 30;
+                        }
+                    } else {
+                        if (g_pd3dDeviceContext) { g_pd3dDeviceContext->Release(); g_pd3dDeviceContext = nullptr; }
+                        if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
+                        pGameQueue->Release();
+                        ++s_initFailCount;
+                        s_initCooldown = 30;
                     }
                     pD3D12Device->Release();
                 }
             }
 
-            if (g_pd3dDevice) {
-                DXGI_SWAP_CHAIN_DESC sd;
-                pSwapChain->GetDesc(&sd);
+            if (g_pd3dDevice && g_pd3dDeviceContext) {
+                g_pTargetSwapChain = pSwapChain;
                 g_hWnd = sd.OutputWindow;
                 if (!g_hWnd) g_hWnd = FindWindowW(L"Minecraft", NULL);
                 InputIMEHelper::SetGameHwnd(g_hWnd);
@@ -15033,21 +15223,22 @@ namespace DX11Hook {
                     D3D11_RESOURCE_FLAGS d3d11Flags = {D3D11_BIND_RENDER_TARGET};
 
                     if (SUCCEEDED(g_d3d11On12Device->CreateWrappedResource(
-                        d3d12BackBuffer, &d3d11Flags, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_PRESENT, __uuidof(ID3D11Resource), (void**)&wrappedBackBuffer)))
+                        d3d12BackBuffer, &d3d11Flags, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_PRESENT, __uuidof(ID3D11Resource), (void**)&wrappedBackBuffer)) && wrappedBackBuffer)
                     {
                         ID3D11RenderTargetView* rtv = nullptr;
-                        g_pd3dDevice->CreateRenderTargetView(wrappedBackBuffer, NULL, &rtv);
-                        g_d3d11On12Device->AcquireWrappedResources(&wrappedBackBuffer, 1);
+                        if (SUCCEEDED(g_pd3dDevice->CreateRenderTargetView(wrappedBackBuffer, NULL, &rtv)) && rtv) {
+                            g_d3d11On12Device->AcquireWrappedResources(&wrappedBackBuffer, 1);
 
-                        try {
-                            if (rtv) renderImGuiFrame(rtv);
-                        } catch (...) {}
+                            try {
+                                renderImGuiFrame(rtv);
+                            } catch (...) {}
 
-                        g_d3d11On12Device->ReleaseWrappedResources(&wrappedBackBuffer, 1);
+                            g_d3d11On12Device->ReleaseWrappedResources(&wrappedBackBuffer, 1);
+                            // Flush 确保 D3D11 命令与 D3D12 barrier 在释放包装资源及 Present 之前提交。
+                            g_pd3dDeviceContext->Flush();
+                            rtv->Release();
+                        }
                         wrappedBackBuffer->Release();
-                        if (rtv) rtv->Release();
-                        // Flush 确保 D3D11 命令在 D3D12 barrier 之前提交 (D3D11On12 同步要求)。
-                        g_pd3dDeviceContext->Flush();
                     }
                     d3d12BackBuffer->Release();
                 }
@@ -15069,7 +15260,7 @@ namespace DX11Hook {
     }
 
     inline HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags) {
-        if (MapRenderState::g_isShuttingDown.load()) {
+        if (MapRenderState::g_isShuttingDown.load() || (Flags & DXGI_PRESENT_TEST)) {
             return g_hookPresent.call<HRESULT>(pSwapChain, SyncInterval, Flags);
         }
         try {
@@ -15079,7 +15270,7 @@ namespace DX11Hook {
     }
 
     inline HRESULT __stdcall hkPresent1(IDXGISwapChain1* pSwapChain, UINT SyncInterval, UINT Flags, const DXGI_PRESENT_PARAMETERS* pParams) {
-        if (MapRenderState::g_isShuttingDown.load()) {
+        if (MapRenderState::g_isShuttingDown.load() || (Flags & DXGI_PRESENT_TEST)) {
             return g_hookPresent1.call<HRESULT>(pSwapChain, SyncInterval, Flags, pParams);
         }
         try {
@@ -15139,6 +15330,16 @@ namespace DX11Hook {
                 void** pVTable1 = *reinterpret_cast<void***>(dummySwapChain1);
                 g_hookPresent1 = safetyhook::create_inline(pVTable1[22], (void*)&hkPresent1);
                 dummySwapChain1->Release();
+            }
+
+            // 挂钩 IDXGIFactory / IDXGIFactory2::CreateSwapChain* 以在交换链创建瞬间精确捕获其关联的 D3D12 CommandQueue
+            IDXGIFactory2* dummyFactory2 = nullptr;
+            if (SUCCEEDED(dummySwapChain->GetParent(__uuidof(IDXGIFactory2), (void**)&dummyFactory2)) && dummyFactory2) {
+                void** pFactoryVTable = *reinterpret_cast<void***>(dummyFactory2);
+                g_hookCreateSwapChain = safetyhook::create_inline(pFactoryVTable[10], (void*)&hkCreateSwapChain);
+                g_hookCreateSwapChainForHwnd = safetyhook::create_inline(pFactoryVTable[15], (void*)&hkCreateSwapChainForHwnd);
+                g_hookCreateSwapChainForCoreWindow = safetyhook::create_inline(pFactoryVTable[16], (void*)&hkCreateSwapChainForCoreWindow);
+                dummyFactory2->Release();
             }
 
             // user32 键盘鼠标输入 API 仍由 MinHook 统一拦截
