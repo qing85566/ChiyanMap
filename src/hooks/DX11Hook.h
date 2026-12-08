@@ -221,6 +221,7 @@ namespace DX11Hook {
     typedef HRESULT(__stdcall* Present_t)(IDXGISwapChain*, UINT, UINT);
     typedef HRESULT(__stdcall* Present1_t)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
     typedef HRESULT(__stdcall* ResizeBuffers_t)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+    typedef HRESULT(__stdcall* ResizeBuffers1_t)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*);
     typedef void(__stdcall* ExecuteCommandLists_t)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
     typedef HRESULT(__stdcall* CreateSwapChain_t)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
     typedef HRESULT(__stdcall* CreateSwapChainForHwnd_t)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
@@ -267,10 +268,12 @@ namespace DX11Hook {
     inline PermanentHook g_hookPresent;
     inline PermanentHook g_hookPresent1;
     inline PermanentHook g_hookResizeBuffers;
+    inline PermanentHook g_hookResizeBuffers1;
     inline PermanentHook g_hookExecuteCommandLists;
     inline PermanentHook g_hookCreateSwapChain;
     inline PermanentHook g_hookCreateSwapChainForHwnd;
     inline PermanentHook g_hookCreateSwapChainForCoreWindow;
+    inline std::atomic<bool> g_isResizingSwapChain{false};
 
     inline ID3D11Device* g_pd3dDevice = nullptr;
     inline ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
@@ -897,6 +900,43 @@ namespace DX11Hook {
         return hr;
     }
 
+    // 在 ResizeBuffers / ResizeBuffers1 之前彻底排空 D3D11On12 命令与延迟销毁队列，
+    // 确保交换链后备缓冲引用计数归零，防止全屏/窗口切换 (F11) 时 ResizeBuffers 返回
+    // DXGI_ERROR_INVALID_CALL 触发游戏 abort() (0xC0000409)。
+    inline void DrainD3D11On12ForResize() {
+        InvalidateCachedWrappedResources();
+        if (!g_imguiInitialized || !g_pd3dDeviceContext) return;
+
+        ID3D11RenderTargetView* nullRTV = nullptr;
+        g_pd3dDeviceContext->OMSetRenderTargets(1, &nullRTV, NULL);
+        g_pd3dDeviceContext->ClearState();
+        g_pd3dDeviceContext->Flush();
+
+        if (g_d3d11On12Device) {
+            ID3D12CommandQueue* pQueue = g_pGameCommandQueue.load(std::memory_order_acquire);
+            ID3D12Device* pDevice = g_pBoundD3D12Device;
+            if (pQueue && pDevice) {
+                ID3D12Fence* pFence = nullptr;
+                if (SUCCEEDED(pDevice->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), (void**)&pFence)) && pFence) {
+                    HANDLE hEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                    if (hEvent) {
+                        if (SUCCEEDED(pQueue->Signal(pFence, 1))) {
+                            if (pFence->GetCompletedValue() < 1) {
+                                if (SUCCEEDED(pFence->SetEventOnCompletion(1, hEvent))) {
+                                    WaitForSingleObject(hEvent, 2000);
+                                }
+                            }
+                        }
+                        CloseHandle(hEvent);
+                    }
+                    pFence->Release();
+                }
+                // GPU Fence 完成后再次 Flush，促使 D3D11On12 释放延迟销毁列表中的底层 ID3D12Resource 引用
+                g_pd3dDeviceContext->Flush();
+            }
+        }
+    }
+
     inline HRESULT __stdcall hkResizeBuffers(IDXGISwapChain* pSwapChain, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags) {
         if (MapRenderState::g_isShuttingDown.load()) {
             return g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
@@ -904,22 +944,49 @@ namespace DX11Hook {
         if (g_pTargetSwapChain && pSwapChain != g_pTargetSwapChain) {
             return g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
         }
-        // [性能] ResizeBuffers 会使所有后备缓冲失效，必须释放缓存的包装资源 + RTV，
-        // 否则下一帧 GetBuffer 返回的新资源与缓存的旧包装资源不匹配 → 渲染到已释放的缓冲 → 崩溃。
-        InvalidateCachedWrappedResources();
-        if (g_imguiInitialized) {
-            ImGui_ImplDX11_InvalidateDeviceObjects();
-            if (g_pd3dDeviceContext) {
-                g_pd3dDeviceContext->Flush();
-            }
+
+        static thread_local int tl_resizeDepth = 0;
+        if (tl_resizeDepth > 0) {
+            return g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
+        }
+        struct ResizeGuard {
+            int& depth;
+            ResizeGuard(int& d) : depth(d) { ++depth; g_isResizingSwapChain.store(true, std::memory_order_release); }
+            ~ResizeGuard() { --depth; if (depth == 0) g_isResizingSwapChain.store(false, std::memory_order_release); }
+        } resizeGuard(tl_resizeDepth);
+
+        for (int i = 0; i < 200 && g_renderingFrame.load(std::memory_order_acquire); ++i) {
+            Sleep(1);
         }
 
-        HRESULT hr = g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
+        DrainD3D11On12ForResize();
+        return g_hookResizeBuffers.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
+    }
 
-        if (SUCCEEDED(hr) && g_imguiInitialized) {
-            ImGui_ImplDX11_CreateDeviceObjects();
+    inline HRESULT __stdcall hkResizeBuffers1(IDXGISwapChain3* pSwapChain, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags, const UINT* pCreationNodeMask, IUnknown* const* ppPresentQueue) {
+        if (MapRenderState::g_isShuttingDown.load()) {
+            return g_hookResizeBuffers1.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags, pCreationNodeMask, ppPresentQueue);
         }
-        return hr;
+        if (g_pTargetSwapChain && static_cast<IDXGISwapChain*>(pSwapChain) != g_pTargetSwapChain) {
+            return g_hookResizeBuffers1.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags, pCreationNodeMask, ppPresentQueue);
+        }
+
+        static thread_local int tl_resize1Depth = 0;
+        if (tl_resize1Depth > 0) {
+            return g_hookResizeBuffers1.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags, pCreationNodeMask, ppPresentQueue);
+        }
+        struct Resize1Guard {
+            int& depth;
+            Resize1Guard(int& d) : depth(d) { ++depth; g_isResizingSwapChain.store(true, std::memory_order_release); }
+            ~Resize1Guard() { --depth; if (depth == 0) g_isResizingSwapChain.store(false, std::memory_order_release); }
+        } resizeGuard(tl_resize1Depth);
+
+        for (int i = 0; i < 200 && g_renderingFrame.load(std::memory_order_acquire); ++i) {
+            Sleep(1);
+        }
+
+        DrainD3D11On12ForResize();
+        return g_hookResizeBuffers1.call<HRESULT>(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags, pCreationNodeMask, ppPresentQueue);
     }
 
     inline void __stdcall hkExecuteCommandLists(ID3D12CommandQueue* pQueue, UINT NumCommandLists, ID3D12CommandList* const* ppCommandLists) {
@@ -14790,6 +14857,9 @@ namespace DX11Hook {
             ClipCursor(NULL);
             return;
         }
+        if (g_isResizingSwapChain.load(std::memory_order_acquire)) {
+            return;
+        }
 
         // [光标生命周期与裁剪守护] 每帧最优先更新光标状态机：
         // 确保原生暂停、死亡界面、世界加载、背包容器、模组 UI 及窗口失焦时，
@@ -15330,6 +15400,13 @@ namespace DX11Hook {
                 void** pVTable1 = *reinterpret_cast<void***>(dummySwapChain1);
                 g_hookPresent1 = safetyhook::create_inline(pVTable1[22], (void*)&hkPresent1);
                 dummySwapChain1->Release();
+            }
+
+            IDXGISwapChain3* dummySwapChain3 = nullptr;
+            if (SUCCEEDED(dummySwapChain->QueryInterface(__uuidof(IDXGISwapChain3), (void**)&dummySwapChain3))) {
+                void** pVTable3 = *reinterpret_cast<void***>(dummySwapChain3);
+                g_hookResizeBuffers1 = safetyhook::create_inline(pVTable3[39], (void*)&hkResizeBuffers1);
+                dummySwapChain3->Release();
             }
 
             // 挂钩 IDXGIFactory / IDXGIFactory2::CreateSwapChain* 以在交换链创建瞬间精确捕获其关联的 D3D12 CommandQueue
