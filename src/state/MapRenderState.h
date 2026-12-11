@@ -342,6 +342,7 @@ namespace MapRenderState {
         Hotkey toggleSimulationDistance = { 0, 0 }; // 切换模拟距离覆盖层 (默认未绑定)
         Hotkey toggleBigMapUI          = { 0x70, 0 }; // F1: 切换大地图全套界面隐藏 (默认 F1 键)
         Hotkey toggleFollowPlayer      = { 0, 0 };    // 切换大地图锁定跟随 (默认未绑定)
+        Hotkey toggle3DWaypoints       = { 0, 0 };    // 切换游戏内 3D 路径点 (默认未绑定)
 
         // 系统预设默认值 (单一来源，供"单行重置"与"全部重置"共用)
         static constexpr HotkeyBindings Defaults() {
@@ -371,6 +372,7 @@ namespace MapRenderState {
                 { 0, 0 },
                 { 0, 0 },
                 { 0x70, 0 },
+                { 0, 0 },
                 { 0, 0 }
             };
         }

@@ -1152,5 +1152,9 @@
     "key.ChiyanMap.toggleViewDistance": "ChiyanMap: Toggle View Distance Overlay",
     "key.ChiyanMap.toggleSimulationDistance": "ChiyanMap: Toggle Simulation Distance Overlay",
     "key.ChiyanMap.toggleBigMapUI": "ChiyanMap: Show/Hide Big Map UI",
-    "key.ChiyanMap.toggleFollowPlayer": "ChiyanMap: Toggle Follow Player"
+    "key.ChiyanMap.toggleFollowPlayer": "ChiyanMap: Toggle Follow Player",
+    "HOTKEY_TOGGLE_3D_WAYPOINTS": "인게임 3D 웨이포인트 전환",
+    "TOAST_3D_WAYPOINTS_ON": "인게임 3D 웨이포인트: 켜짐",
+    "TOAST_3D_WAYPOINTS_OFF": "인게임 3D 웨이포인트: 꺼짐",
+    "key.ChiyanMap.toggle3DWaypoints": "ChiyanMap: Toggle In-Game 3D Waypoints"
 }

@@ -1186,6 +1186,13 @@ namespace DX11Hook {
                     LanguageManager::GetText("TOAST_PREFER_OW_WP_OFF"));
                 LanguageManager::SaveConfig();
                 break;
+            case HotkeyAction::Toggle3DWaypoints: // 切换游戏内 3D 路径点
+                MapRenderState::show3DWaypoints = !MapRenderState::show3DWaypoints;
+                MapRenderState::TriggerMinimapToast(MapRenderState::show3DWaypoints ?
+                    LanguageManager::GetText("TOAST_3D_WAYPOINTS_ON") :
+                    LanguageManager::GetText("TOAST_3D_WAYPOINTS_OFF"));
+                LanguageManager::SaveConfig();
+                break;
             case HotkeyAction::ToggleDoubleMinZoom: // 切换小地图最小变焦翻倍
                 MapRenderState::minimapDoubleMinZoom = !MapRenderState::minimapDoubleMinZoom;
                 MapRenderState::TriggerMinimapToast(MapRenderState::minimapDoubleMinZoom ?
@@ -1626,6 +1633,7 @@ namespace DX11Hook {
                 tryMatch(HotkeyAction::ToggleMinimapShape);
                 tryMatch(HotkeyAction::ToggleMinimapRot);
                 tryMatch(HotkeyAction::TogglePreferOwWaypoints);
+                tryMatch(HotkeyAction::Toggle3DWaypoints);
                 tryMatch(HotkeyAction::ToggleDoubleMinZoom);
                 tryMatch(HotkeyAction::ToggleTransBg);
                 tryMatch(HotkeyAction::ToggleViewDistance);
@@ -11368,7 +11376,8 @@ namespace DX11Hook {
                 { "HOTKEY_TOGGLE_VIEW_DIST",      &MapRenderState::g_hotkeys.toggleViewDistance,       defaults.toggleViewDistance,       true },
                 { "HOTKEY_TOGGLE_SIM_DIST",       &MapRenderState::g_hotkeys.toggleSimulationDistance, defaults.toggleSimulationDistance, true },
                 { "HOTKEY_TOGGLE_BIGMAP_UI",      &MapRenderState::g_hotkeys.toggleBigMapUI,          defaults.toggleBigMapUI,          true },
-                { "HOTKEY_TOGGLE_FOLLOW_PLAYER",  &MapRenderState::g_hotkeys.toggleFollowPlayer,      defaults.toggleFollowPlayer,      true }
+                { "HOTKEY_TOGGLE_FOLLOW_PLAYER",  &MapRenderState::g_hotkeys.toggleFollowPlayer,      defaults.toggleFollowPlayer,      true },
+                { "HOTKEY_TOGGLE_3D_WAYPOINTS",   &MapRenderState::g_hotkeys.toggle3DWaypoints,       defaults.toggle3DWaypoints,       true }
             };
 
             // 快捷键冲突检测 (非空且按键与修饰键完全一致的视为冲突)
@@ -11437,6 +11446,7 @@ namespace DX11Hook {
                 else if (k == "HOTKEY_TOGGLE_SIM_DIST") addAliases({"simulation", "sim", "模拟", "运算", "距离", "刻", "红石"});
                 else if (k == "HOTKEY_TOGGLE_BIGMAP_UI") addAliases({"ui", "clean", "hide", "隐藏", "界面", "纯净", "全套", "按键"});
                 else if (k == "HOTKEY_TOGGLE_FOLLOW_PLAYER") addAliases({"follow", "player", "跟随", "锁定", "玩家", "追踪"});
+                else if (k == "HOTKEY_TOGGLE_3D_WAYPOINTS") addAliases({"3d", "waypoint", "beacon", "label", "路径点", "航点", "信标", "光柱"});
 
                 std::string lowerFilter;
                 for (const char* p = s_hotkeySearch; *p; ++p) {

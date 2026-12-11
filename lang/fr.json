@@ -1152,5 +1152,9 @@
     "key.ChiyanMap.toggleViewDistance": "ChiyanMap: Toggle View Distance Overlay",
     "key.ChiyanMap.toggleSimulationDistance": "ChiyanMap: Toggle Simulation Distance Overlay",
     "key.ChiyanMap.toggleBigMapUI": "ChiyanMap: Show/Hide Big Map UI",
-    "key.ChiyanMap.toggleFollowPlayer": "ChiyanMap: Toggle Follow Player"
+    "key.ChiyanMap.toggleFollowPlayer": "ChiyanMap: Toggle Follow Player",
+    "HOTKEY_TOGGLE_3D_WAYPOINTS": "Basculer les repères 3D en jeu",
+    "TOAST_3D_WAYPOINTS_ON": "Repères 3D en jeu : ACTIVÉ",
+    "TOAST_3D_WAYPOINTS_OFF": "Repères 3D en jeu : DÉSACTIVÉ",
+    "key.ChiyanMap.toggle3DWaypoints": "ChiyanMap: Toggle In-Game 3D Waypoints"
 }

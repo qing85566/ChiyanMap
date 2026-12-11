@@ -1152,5 +1152,9 @@
     "key.ChiyanMap.toggleViewDistance": "赤焰地图：切换视距覆盖层",
     "key.ChiyanMap.toggleSimulationDistance": "赤焰地图：切换模拟距离覆盖层",
     "key.ChiyanMap.toggleBigMapUI": "赤焰地图：显示/隐藏大地图界面",
-    "key.ChiyanMap.toggleFollowPlayer": "赤焰地图：切换跟随玩家"
+    "key.ChiyanMap.toggleFollowPlayer": "赤焰地图：切换跟随玩家",
+    "HOTKEY_TOGGLE_3D_WAYPOINTS": "切换游戏内 3D 路径点",
+    "TOAST_3D_WAYPOINTS_ON": "游戏内 3D 路径点: 已开启",
+    "TOAST_3D_WAYPOINTS_OFF": "游戏内 3D 路径点: 已关闭",
+    "key.ChiyanMap.toggle3DWaypoints": "赤焰地图：切换游戏内 3D 路径点"
 }
