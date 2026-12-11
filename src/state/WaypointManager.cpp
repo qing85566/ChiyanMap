@@ -763,9 +763,13 @@ namespace WaypointManager {
         {
             std::lock_guard<std::mutex> lock(g_wpMutex);
             g_customSets.erase(setName);
+            g_customFolders.erase(setName);
             for (auto& wp : g_waypoints) {
                 if (wp.set == setName) {
                     wp.set = "gui.chiyan_default";
+                }
+                if (wp.folder == setName) {
+                    wp.folder = "";
                 }
             }
         }
