@@ -354,6 +354,7 @@ inline int g_cacheWriteZ = 0;
 inline int g_cacheWriteDim = 0;
 inline bool g_cacheWriteIsCave = false;
 inline std::vector<MapCacheManager::BiomeEntry> g_cacheWriteBiomes;
+inline std::vector<uint64_t> g_cacheWriteCompletedChunks;
 
 // 请求参数 (舞台缓冲)
 inline int g_cacheStageX = 0;
@@ -361,6 +362,7 @@ inline int g_cacheStageZ = 0;
 inline int g_cacheStageDim = 0;
 inline bool g_cacheStageIsCave = false;
 inline std::vector<MapCacheManager::BiomeEntry> g_cacheStageBiomes;
+inline std::vector<uint64_t> g_cacheStageCompletedChunks;
 inline bool g_cacheStagePending = false;
 
 inline int g_currentScanX = -99999;
@@ -372,6 +374,9 @@ inline int g_scanPerimeterIndex = 0;
 inline int g_scanChunkIndex = 0;
 inline int g_ticksSinceScan = 0;
 inline std::vector<MapCacheManager::BiomeEntry> g_scanBiomeEntries;
+inline std::vector<uint64_t> g_scanCompletedChunks;
+inline std::atomic<uint64_t> g_biomeCellCacheGen{1};
+inline std::atomic<bool> g_hasDirtyChunksPending{false};
 inline int g_caveDetectCooldown = 0;
 inline int g_scanPrevDimension = 0;
 inline bool g_scanPrevCaveActive = false;
@@ -386,6 +391,8 @@ inline void AbortActiveScanAndPendingWrites() {
         g_cacheStagePending = false;
         g_cacheWriteBiomes.clear();
         g_cacheStageBiomes.clear();
+        g_cacheWriteCompletedChunks.clear();
+        g_cacheStageCompletedChunks.clear();
     }
     g_cacheWriteCV.notify_one();
 
@@ -396,6 +403,8 @@ inline void AbortActiveScanAndPendingWrites() {
     g_scanChunkIndex = 0;
     g_ticksSinceScan = 101;
     g_scanBiomeEntries.clear();
+    g_scanCompletedChunks.clear();
+    g_biomeCellCacheGen.fetch_add(1, std::memory_order_relaxed);
     g_anarchySurfChunks.clear();
     g_anarchyCaveChunks.clear();
     // [防黑块核心] 严禁盲目置零后台缓冲！置零会导致跑图平移或模式重试期间出现数秒黑色空洞。
@@ -408,6 +417,7 @@ inline void CacheWriteWorkerFunc() {
         int writeZ = 0;
         bool writeIsCave = false;
         std::vector<MapCacheManager::BiomeEntry> biomesToProcess;
+        std::vector<uint64_t> completedChunksToProcess;
 
         {
             std::unique_lock<std::mutex> lock(g_cacheWriteMutex);
@@ -417,8 +427,10 @@ inline void CacheWriteWorkerFunc() {
             if (!g_cacheWritePending.load() || MapRenderState::g_isShuttingDown.load()) {
                 g_cacheWritePending.store(false);
                 g_cacheWriteBiomes.clear();
+                g_cacheWriteCompletedChunks.clear();
                 g_cacheStagePending = false;
                 g_cacheStageBiomes.clear();
+                g_cacheStageCompletedChunks.clear();
                 continue;
             }
 
@@ -427,8 +439,10 @@ inline void CacheWriteWorkerFunc() {
                 MapCacheManager::GetLoadedDimensionId() != g_cacheWriteDim) {
                 g_cacheWritePending.store(false);
                 g_cacheWriteBiomes.clear();
+                g_cacheWriteCompletedChunks.clear();
                 g_cacheStagePending = false;
                 g_cacheStageBiomes.clear();
+                g_cacheStageCompletedChunks.clear();
                 continue;
             }
 
@@ -438,12 +452,14 @@ inline void CacheWriteWorkerFunc() {
             writeIsCave = g_cacheWriteIsCave;
             biomesToProcess = std::move(g_cacheWriteBiomes);
             g_cacheWriteBiomes.clear();
+            completedChunksToProcess = std::move(g_cacheWriteCompletedChunks);
+            g_cacheWriteCompletedChunks.clear();
         }
 
         // [修复] 包裹 try-catch 防止 UpdateFromScan/UpdateBiomesFromScan 抛异常
         // 导致 std::terminate → 0xC0000409 FAST_FAIL_FATAL_APP_EXIT
         try {
-            MapCacheManager::UpdateFromScan(writeDim, writeX, writeZ, g_cacheWriteColors, g_cacheWriteHeights, writeIsCave, g_cacheWriteLights);
+            MapCacheManager::UpdateFromScan(writeDim, writeX, writeZ, g_cacheWriteColors, g_cacheWriteHeights, writeIsCave, g_cacheWriteLights, &completedChunksToProcess);
             if (!biomesToProcess.empty()) {
                 MapCacheManager::UpdateBiomesFromScan(writeDim, biomesToProcess);
             }
@@ -466,11 +482,14 @@ inline void CacheWriteWorkerFunc() {
                 g_cacheWriteIsCave = g_cacheStageIsCave;
                 g_cacheWriteBiomes = std::move(g_cacheStageBiomes);
                 g_cacheStageBiomes.clear();
+                g_cacheWriteCompletedChunks = std::move(g_cacheStageCompletedChunks);
+                g_cacheStageCompletedChunks.clear();
                 g_cacheStagePending = false;
                 g_cacheWritePending.store(true);
             } else {
                 g_cacheStagePending = false;
                 g_cacheStageBiomes.clear();
+                g_cacheStageCompletedChunks.clear();
                 g_cacheWritePending.store(false);
             }
         }
@@ -509,6 +528,8 @@ inline void SubmitCacheWrite(int x, int z, int dim, bool isCave, std::vector<Map
             g_cacheWriteIsCave = isCave;
             g_cacheWriteBiomes = std::move(biomes);
             biomes.clear();
+            g_cacheWriteCompletedChunks = std::move(g_scanCompletedChunks);
+            g_scanCompletedChunks.clear();
             g_cacheWritePending.store(true);
             g_cacheWriteCV.notify_one();
         } else {
@@ -526,6 +547,10 @@ inline void SubmitCacheWrite(int x, int z, int dim, bool isCave, std::vector<Map
             if (!biomes.empty()) {
                 g_cacheStageBiomes.insert(g_cacheStageBiomes.end(), biomes.begin(), biomes.end());
                 biomes.clear();
+            }
+            if (!g_scanCompletedChunks.empty()) {
+                g_cacheStageCompletedChunks.insert(g_cacheStageCompletedChunks.end(), g_scanCompletedChunks.begin(), g_scanCompletedChunks.end());
+                g_scanCompletedChunks.clear();
             }
             g_cacheStagePending = true;
         }
@@ -1081,44 +1106,64 @@ inline mce::Color ApplyLavaPatternTint(int worldX, int worldZ) noexcept {
     );
 }
 
-inline void GetCellBiomeTint(BlockSource& region, int cellX, int cellZ, short sampleY,
+inline short SafeGetSurfaceY(BlockSource& region, int x, int z) noexcept;
+
+inline bool GetCellBiomeTint(BlockSource& region, int cellX, int cellZ, short sampleY,
                              BiomeTintTriple& outTriple, const BiomeTintTriple& fallbackTriple) {
     static thread_local std::unordered_map<uint32_t, BiomeTintTriple> s_cellMap;
-    if (s_cellMap.size() > 4096) s_cellMap.clear();
+    static thread_local uint64_t s_lastGen = 0;
+    uint64_t curGen = g_biomeCellCacheGen.load(std::memory_order_relaxed);
+    if (s_lastGen != curGen || s_cellMap.size() > 4096) {
+        s_cellMap.clear();
+        s_lastGen = curGen;
+    }
 
     uint32_t cellKey = ((uint32_t)(cellX & 0xFFFF) << 16) | ((uint32_t)(cellZ & 0xFFFF));
     auto it = s_cellMap.find(cellKey);
     if (it != s_cellMap.end()) {
         outTriple = it->second;
-        return;
+        return true;
     }
 
     int sampleWorldX = (cellX << 2) + 2;
     int sampleWorldZ = (cellZ << 2) + 2;
     try {
-        auto const& b = region.getBiome(BlockPos(sampleWorldX, (int)sampleY, sampleWorldZ));
+        int clampedY = std::clamp((int)sampleY, -64, 319);
+        if (!region.hasChunksAt(BlockPos(sampleWorldX, clampedY, sampleWorldZ), 0, false)) {
+            outTriple = fallbackTriple;
+            return false;
+        }
+        if (MapRenderState::currentDimensionId != 2) {
+            short neighborSurfY = SafeGetSurfaceY(region, sampleWorldX, sampleWorldZ);
+            if (neighborSurfY == -32000 || neighborSurfY <= -64) {
+                outTriple = fallbackTriple;
+                return false;
+            }
+        }
+        auto const& b = region.getBiome(BlockPos(sampleWorldX, clampedY, sampleWorldZ));
         std::string bName = b.mHash->getString();
         if (!bName.empty()) {
             getBiomeTints(bName, outTriple.grass, outTriple.foliage, outTriple.water);
             outTriple.isSwampDualTone = IsSwampDualToneBiome(bName);
             s_cellMap[cellKey] = outTriple;
-            return;
+            return true;
         }
     } catch (...) {}
 
     outTriple = fallbackTriple;
+    return false;
 }
 
-inline void GetBlendedBiomeTints(BlockSource& region, int targetX, int targetZ, short sampleY,
+inline bool GetBlendedBiomeTints(BlockSource& region, int targetX, int targetZ, short sampleY,
                                 const BiomeTintTriple& fallbackTriple,
                                 mce::Color& grass, mce::Color& foliage, mce::Color& water) {
     if (!MapRenderState::biomeBlending) {
         BiomeTintTriple t00;
-        GetCellBiomeTint(region, targetX >> 2, targetZ >> 2, sampleY, t00, fallbackTriple);
+        bool ok = GetCellBiomeTint(region, targetX >> 2, targetZ >> 2, sampleY, t00, fallbackTriple);
         grass   = t00.isSwampDualTone ? ComputeSwampGrassColor(targetX, targetZ, false) : t00.grass;
         foliage = t00.foliage;
         water   = t00.water;
-        return;
+        return ok;
     }
 
     float ux = ((float)targetX - 1.5f) * 0.25f;
@@ -1131,10 +1176,11 @@ inline void GetBlendedBiomeTints(BlockSource& region, int targetX, int targetZ, 
     float tz = uz - (float)cz0;
 
     BiomeTintTriple t00, t10, t01, t11;
-    GetCellBiomeTint(region, cx0, cz0, sampleY, t00, fallbackTriple);
-    GetCellBiomeTint(region, cx1, cz0, sampleY, t10, fallbackTriple);
-    GetCellBiomeTint(region, cx0, cz1, sampleY, t01, fallbackTriple);
-    GetCellBiomeTint(region, cx1, cz1, sampleY, t11, fallbackTriple);
+    bool ok00 = GetCellBiomeTint(region, cx0, cz0, sampleY, t00, fallbackTriple);
+    bool ok10 = GetCellBiomeTint(region, cx1, cz0, sampleY, t10, fallbackTriple);
+    bool ok01 = GetCellBiomeTint(region, cx0, cz1, sampleY, t01, fallbackTriple);
+    bool ok11 = GetCellBiomeTint(region, cx1, cz1, sampleY, t11, fallbackTriple);
+    bool allReady = (ok00 && ok10 && ok01 && ok11);
 
     // 沼泽群系草地直接按当前真实世界坐标 (targetX, targetZ) 逐格采样原版 PerlinSimplexNoise，杜绝 4x4 网格偏移与量化失真
     if (t00.isSwampDualTone || t10.isSwampDualTone || t01.isSwampDualTone || t11.isSwampDualTone) {
@@ -1153,7 +1199,7 @@ inline void GetBlendedBiomeTints(BlockSource& region, int targetX, int targetZ, 
         grass   = t00.grass;
         foliage = t00.foliage;
         water   = t00.water;
-        return;
+        return allReady;
     }
 
     float w00 = (1.0f - tx) * (1.0f - tz);
@@ -1181,6 +1227,7 @@ inline void GetBlendedBiomeTints(BlockSource& region, int targetX, int targetZ, 
         w00 * t00.water.b + w10 * t10.water.b + w01 * t01.water.b + w11 * t11.water.b,
         1.0f
     );
+    return allReady;
 }
 
 
@@ -1752,7 +1799,8 @@ inline bool IsChunkReady(BlockSource& region, int x, int y, int z) noexcept;
 
 inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int caveDepth,
                            std::string& outBlockName, int& outBlockY, int& outDepth, bool& outHasWater,
-                           bool fullDepthMode = false) noexcept {
+                           bool fullDepthMode = false, bool* outHadUnloaded = nullptr) noexcept {
+    if (outHadUnloaded) *outHadUnloaded = false;
     outHasWater = false;
     int topY = startY;
     int minWorldY = (MapRenderState::currentDimensionId == 1) ? 0 : -64;
@@ -1791,7 +1839,11 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
                 break;
             }
         }
-        if (hadUnloadedSubchunk || roofBottomY == -99999 || roofBottomY < minWorldY) return false;
+        if (hadUnloadedSubchunk) {
+            if (outHadUnloaded) *outHadUnloaded = true;
+            return false;
+        }
+        if (roofBottomY == -99999 || roofBottomY < minWorldY) return false;
         searchStartY = roofBottomY;
     }
 
@@ -1811,7 +1863,11 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
             break;
         }
     }
-    if (hadUnloadedSubchunk || channelY == -99999) return false;  // 纯实体岩石列或未加载切片 = 不覆盖原有地形
+    if (hadUnloadedSubchunk) {
+        if (outHadUnloaded) *outHadUnloaded = true;
+        return false;
+    }
+    if (channelY == -99999) return false;  // 纯实体岩石列 = 不覆盖原有地形
 
     // 阶段二: 从通道Y向下找第一个非穿透方块(地板)
     // 深度至少允许向下探测 64 格 (Full 模式下直达世界底端)
@@ -1844,7 +1900,10 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
         }
     }
 
-    if (hadUnloadedSubchunk) return false;
+    if (hadUnloadedSubchunk) {
+        if (outHadUnloaded) *outHadUnloaded = true;
+        return false;
+    }
 
     if (hasWater) {
         // 纯水体直到底部仍未找到实心方块: 以水方块本身作为表面
@@ -1858,6 +1917,7 @@ inline bool ScanColumnCave(BlockSource& region, int x, int z, int startY, int ca
     // 确认上下切片均真实就绪后才判定为深洞，绝不因区块未流式下发完而误刷黑块
     if (!IsChunkReady(region, x, std::clamp(channelY, minWorldY, maxWorldY), z) ||
         !IsChunkReady(region, x, std::clamp(floorSearchBottom, minWorldY, maxWorldY), z)) {
+        if (outHadUnloaded) *outHadUnloaded = true;
         return false;
     }
 
@@ -2071,6 +2131,8 @@ inline bool IsChunkHorizontalSurfaceReady(BlockSource& region, int chunkStartX, 
         }
     }
     if (SafeGetSurfaceY(region, chunkStartX, chunkStartZ) == -32000 ||
+        SafeGetSurfaceY(region, chunkStartX + 15, chunkStartZ) == -32000 ||
+        SafeGetSurfaceY(region, chunkStartX, chunkStartZ + 15) == -32000 ||
         SafeGetSurfaceY(region, chunkStartX + 15, chunkStartZ + 15) == -32000) {
         return false;
     }
@@ -4135,11 +4197,12 @@ LL_TYPE_INSTANCE_HOOK(
                 g_scanPerimeterIndex = 0;
                 g_scanChunkIndex = 0;
                 g_scanBiomeEntries.clear();
+                g_scanCompletedChunks.clear();
                 g_caveDetectCooldown = 0;
             }
         }
 
-        if (cacheMatchesActive && !g_isScanning && (std::abs(px - g_currentScanX) >= 8 || std::abs(pz - g_currentScanZ) >= 8 || g_ticksSinceScan > 50)) {
+        if (cacheMatchesActive && !g_isScanning && (std::abs(px - g_currentScanX) >= 8 || std::abs(pz - g_currentScanZ) >= 8 || g_ticksSinceScan > 50 || g_hasDirtyChunksPending.exchange(false))) {
             int moveDistX = px - g_currentScanX;
             int moveDistZ = pz - g_currentScanZ;
             bool isCaveMode = (MapRenderState::currentDimensionId == 1) || MapRenderState::g_caveModeActive;
@@ -4189,6 +4252,7 @@ LL_TYPE_INSTANCE_HOOK(
             g_scanPerimeterIndex = 0;
             g_scanChunkIndex = 0;
             g_scanBiomeEntries.clear();
+            g_scanCompletedChunks.clear();
             g_caveDetectCooldown = 0;
         }
 
@@ -4311,6 +4375,12 @@ LL_TYPE_INSTANCE_HOOK(
                         int chunkStartX = curChunkX << 4;
                         int chunkStartZ = curChunkZ << 4;
 
+                        // 已准确渲染并锁定的区块直接跳过，除非经玩家操作产生变动
+                        if (MapCacheManager::IsChunkLocked(curChunkX, curChunkZ, true)) {
+                            g_scanChunkIndex++;
+                            continue;
+                        }
+
                         // 极速跳过未就绪或部分加载区块，杜绝冗余异常开销与黑块覆盖
                         if (!IsChunkHorizontalSurfaceReady(region, chunkStartX, chunkStartZ, (int)g_playerY)) {
                             g_scanChunkIndex++;
@@ -4324,19 +4394,24 @@ LL_TYPE_INSTANCE_HOOK(
                             AnarchyManager::ProcessChunk(region, curChunkX, curChunkZ, MapRenderState::currentDimensionId, "");
                         }
 
+                        bool chunkFullyAccurate = true;
                         for (int bz = 0; bz < 16; ++bz) {
                             for (int bx = 0; bx < 16; ++bx) {
                                 int targetX = chunkStartX + bx;
                                 int targetZ = chunkStartZ + bz;
                                 int arrX    = targetX - (g_currentScanX - MAP_DATA_RADIUS);
                                 int arrZ    = targetZ - (g_currentScanZ - MAP_DATA_RADIUS);
-                                if (arrX < 0 || arrX >= MAP_DATA_SIZE || arrZ < 0 || arrZ >= MAP_DATA_SIZE) continue;
+                                if (arrX < 0 || arrX >= MAP_DATA_SIZE || arrZ < 0 || arrZ >= MAP_DATA_SIZE) {
+                                    chunkFullyAccurate = false;
+                                    continue;
+                                }
 
                                 // [地图写入控制开关] Load New Chunks / Update Chunks 过滤
                                 if (!MapRenderState::g_loadNewChunks || !MapRenderState::g_updateChunks) {
                                     bool alreadyExplored = (g_mapColorsBack[arrX][arrZ].a > 0.01f);
                                     if ((!alreadyExplored && !MapRenderState::g_loadNewChunks) ||
                                         (alreadyExplored && !MapRenderState::g_updateChunks)) {
+                                        chunkFullyAccurate = false;
                                         continue;
                                     }
                                 }
@@ -4344,7 +4419,10 @@ LL_TYPE_INSTANCE_HOOK(
                                 int startY = currentCaveTopY;
                                 if (isFullCaveMode && MapRenderState::currentDimensionId != 1) {
                                     short surfY = SafeGetSurfaceY(region, targetX, targetZ);
-                                    if (surfY == -32000) continue; // 列未就绪，保留已有地形像素
+                                    if (surfY == -32000) {
+                                        chunkFullyAccurate = false;
+                                        continue; // 列未就绪，保留已有地形像素
+                                    }
                                     startY = (surfY > -64) ? (int)surfY : 319;
                                 }
                                 int scanDepth = currentCaveScanDepth;
@@ -4352,8 +4430,9 @@ LL_TYPE_INSTANCE_HOOK(
                                 std::string blockName;
                                 int blockY = 0, depth = 0;
                                 bool hasWater = false;
+                                bool colHadUnloaded = false;
 
-                                if (startY > -64 && ScanColumnCave(region, targetX, targetZ, startY, scanDepth, blockName, blockY, depth, hasWater, isFullCaveMode)) {
+                                if (startY > -64 && ScanColumnCave(region, targetX, targetZ, startY, scanDepth, blockName, blockY, depth, hasWater, isFullCaveMode, &colHadUnloaded)) {
                                     // 深洞: 有空气通道但指定深度内无地板；若该列已有有效地形像素则保留原地图，绝不用深洞黑灰覆盖已渲染地貌
                                     if (blockName == "__CAVE_DEEPHOLE__") {
                                         if (g_mapColorsBack[arrX][arrZ].a <= 0.01f) {
@@ -4394,6 +4473,9 @@ LL_TYPE_INSTANCE_HOOK(
                                         }
                                     }
                                 } else {
+                                    if (colHadUnloaded) {
+                                        chunkFullyAccurate = false;
+                                    }
                                     // 关键防黑块策略：若已存在有效像素（来自缓存预填或上一轮扫描），绝不覆盖为纯黑！
                                     if (g_mapColorsBack[arrX][arrZ].a <= 0.01f) {
                                         g_mapColorsBack[arrX][arrZ] = mce::Color(0.0f, 0.0f, 0.0f, 0.0f);
@@ -4402,6 +4484,10 @@ LL_TYPE_INSTANCE_HOOK(
                                     }
                                 }
                             }
+                        }
+
+                        if (chunkFullyAccurate) {
+                            g_scanCompletedChunks.push_back(chunkKey);
                         }
 
                         g_scanChunkIndex++;
@@ -4524,6 +4610,12 @@ LL_TYPE_INSTANCE_HOOK(
                         int chunkStartX = curChunkX << 4;
                         int chunkStartZ = curChunkZ << 4;
 
+                        // 已准确渲染并锁定的区块直接跳过，除非经玩家操作产生变动
+                        if (MapCacheManager::IsChunkLocked(curChunkX, curChunkZ, false)) {
+                            g_scanChunkIndex++;
+                            continue;
+                        }
+
                         // 极速跳过未就绪或部分加载区块，杜绝冗余异常开销与黑块覆盖
                         if (!IsChunkHorizontalSurfaceReady(region, chunkStartX, chunkStartZ, (int)g_playerY)) {
                             g_scanChunkIndex++;
@@ -4537,19 +4629,24 @@ LL_TYPE_INSTANCE_HOOK(
                             AnarchyManager::ProcessChunk(region, curChunkX, curChunkZ, MapRenderState::currentDimensionId, s_biomeName);
                         }
 
+                        bool chunkFullyAccurate = true;
                         for (int bz = 0; bz < 16; ++bz) {
                             for (int bx = 0; bx < 16; ++bx) {
                                 int targetX = chunkStartX + bx;
                                 int targetZ = chunkStartZ + bz;
                                 int arrX    = targetX - (g_currentScanX - MAP_DATA_RADIUS);
                                 int arrZ    = targetZ - (g_currentScanZ - MAP_DATA_RADIUS);
-                                if (arrX < 0 || arrX >= MAP_DATA_SIZE || arrZ < 0 || arrZ >= MAP_DATA_SIZE) continue;
+                                if (arrX < 0 || arrX >= MAP_DATA_SIZE || arrZ < 0 || arrZ >= MAP_DATA_SIZE) {
+                                    chunkFullyAccurate = false;
+                                    continue;
+                                }
 
                                 // [地图写入控制开关] Load New Chunks / Update Chunks 过滤
                                 if (!MapRenderState::g_loadNewChunks || !MapRenderState::g_updateChunks) {
                                     bool alreadyExplored = (g_mapColorsBack[arrX][arrZ].a > 0.01f);
                                     if ((!alreadyExplored && !MapRenderState::g_loadNewChunks) ||
                                         (alreadyExplored && !MapRenderState::g_updateChunks)) {
+                                        chunkFullyAccurate = false;
                                         continue;
                                     }
                                 }
@@ -4578,6 +4675,7 @@ LL_TYPE_INSTANCE_HOOK(
                                     currentBlockPtr = &block;
                                     blockName = currentBlockPtr->getTypeName();
                                 } catch (...) {
+                                    chunkFullyAccurate = false;
                                     continue;
                                 }
                                 AnarchyManager::InspectColumnBlock(targetX, topY - 1, targetZ, blockName, currentBlockPtr->getData(), MapRenderState::currentDimensionId);
@@ -4598,6 +4696,7 @@ LL_TYPE_INSTANCE_HOOK(
                                     }
                                 }
                                 if (columnHadException) {
+                                    chunkFullyAccurate = false;
                                     continue;
                                 }
                                 sampleHeight = (float)topY;
@@ -4610,6 +4709,7 @@ LL_TYPE_INSTANCE_HOOK(
                                     std::string probeSurfName;
                                     int16_t prevCachedY = (int16_t)g_mapHeightsBack[arrX][arrZ];
                                     if (!SafeGetBlockName(region, targetX, prevCachedY - 1, targetZ, probeSurfName)) {
+                                        chunkFullyAccurate = false;
                                         continue;
                                     }
                                 }
@@ -4721,6 +4821,7 @@ LL_TYPE_INSTANCE_HOOK(
                                     }
                                 }
                                 if (columnHadException) {
+                                    chunkFullyAccurate = false;
                                     continue;
                                 }
 
@@ -4748,6 +4849,7 @@ LL_TYPE_INSTANCE_HOOK(
                                         }
                                         g_scanBiomeEntries.push_back({cellX, cellZ, newBiomeName});
                                     } catch (...) {
+                                        chunkFullyAccurate = false;
                                         if (!s_biomeName.empty()) { s_biomeName = ""; s_biomeNameHash = 0; }
                                     }
                                 }
@@ -4776,7 +4878,9 @@ LL_TYPE_INSTANCE_HOOK(
                                     }
 
                                     if (IsBiomeTintedBlock(blockName)) {
-                                        GetBlendedBiomeTints(region, targetX, targetZ, (short)std::clamp(floorY, -64, 319), curFallbackTriple, bGrass, bFoliage, bWater);
+                                        if (!GetBlendedBiomeTints(region, targetX, targetZ, (short)std::clamp(floorY, -64, 319), curFallbackTriple, bGrass, bFoliage, bWater)) {
+                                            chunkFullyAccurate = false;
+                                        }
                                         blendedComputed = true;
                                         finalColor = getBlockColor(blockName, bGrass, bFoliage, bWater);
                                     } else {
@@ -4810,7 +4914,9 @@ LL_TYPE_INSTANCE_HOOK(
                                         waterCol = mce::Color(64.0f / 255.0f, 64.0f / 255.0f, 1.0f, 1.0f);
                                     } else if (MapRenderState::biomeBlending) {
                                         if (!blendedComputed) {
-                                            GetBlendedBiomeTints(region, targetX, targetZ, (short)std::clamp(floorY, -64, 319), curFallbackTriple, bGrass, bFoliage, bWater);
+                                            if (!GetBlendedBiomeTints(region, targetX, targetZ, (short)std::clamp(floorY, -64, 319), curFallbackTriple, bGrass, bFoliage, bWater)) {
+                                                chunkFullyAccurate = false;
+                                            }
                                             blendedComputed = true;
                                         }
                                         waterCol = bWater;
@@ -4869,6 +4975,7 @@ LL_TYPE_INSTANCE_HOOK(
                                         (MapRenderState::currentDimensionId == 0 || MapRenderState::currentDimensionId == 2)) {
                                         uint8_t skyAbove = SafeGetPackedLight(region, targetX, std::clamp(highestLightSampleY + 1, -64, 319), targetZ, 0, true);
                                         if (skyAbove == 0x00) {
+                                            chunkFullyAccurate = false;
                                             if (g_mapColorsBack[arrX][arrZ].a > 0.01f) {
                                                 continue;
                                             }
@@ -4881,13 +4988,23 @@ LL_TYPE_INSTANCE_HOOK(
                                     g_mapLightsBack[arrX][arrZ] = sampledLight;
                                 } else if (g_mapColorsBack[arrX][arrZ].a <= 0.01f) {
                                     g_mapColorsBack[arrX][arrZ] = mce::Color(0.0f, 0.0f, 0.0f, 0.0f);
+                                    if (MapRenderState::currentDimensionId != 2) {
+                                        chunkFullyAccurate = false;
+                                    }
                                 }
                             } else {
+                                if (topY == -32000 || MapRenderState::currentDimensionId != 2) {
+                                    chunkFullyAccurate = false;
+                                }
                                 // topY <= -64 或 -32000 (区块未就绪/加载中):
                                 // 关键防黑块策略：绝不抹杀已有的有效像素！保留预填充或上一轮扫描的地表数据！
                             }
 
                             }
+                        }
+
+                        if (chunkFullyAccurate) {
+                            g_scanCompletedChunks.push_back(chunkKey);
                         }
 
                         g_scanChunkIndex++;
@@ -5128,6 +5245,11 @@ LL_TYPE_INSTANCE_HOOK(
     origin(rotationDelta);
 }
 
+inline void OnPlayerModifiedBlock(BlockPos const& pos) {
+    MapCacheManager::UnlockChunksNearBlock(pos.x, pos.z);
+    g_hasDirtyChunksPending.store(true, std::memory_order_relaxed);
+}
+
 LL_TYPE_INSTANCE_HOOK(
     GameModeStartDestroyBlockHook,
     ll::memory::HookPriority::Normal,
@@ -5140,7 +5262,11 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     if (MapRenderState::g_isShuttingDown.load()) return origin(pos, face, isDestroyed);
     if (MapRenderState::IsUIActive()) return false;
-    return origin(pos, face, isDestroyed);
+    bool res = origin(pos, face, isDestroyed);
+    if (isDestroyed) {
+        OnPlayerModifiedBlock(pos);
+    }
+    return res;
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -5286,7 +5412,11 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     if (MapRenderState::g_isShuttingDown.load()) return origin(item, pos, face, hitPos, handSlot, block, isFirstEvent);
     if (MapRenderState::IsUIActive()) return InteractionResult{false, false};
-    return origin(item, pos, face, hitPos, handSlot, block, isFirstEvent);
+    InteractionResult res = origin(item, pos, face, hitPos, handSlot, block, isFirstEvent);
+    if (res.mSuccess) {
+        OnPlayerModifiedBlock(pos);
+    }
+    return res;
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -5302,7 +5432,11 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     if (MapRenderState::g_isShuttingDown.load()) return origin(pos, face, playerPos, hasDestroyedBlock);
     if (MapRenderState::IsUIActive()) return false;
-    return origin(pos, face, playerPos, hasDestroyedBlock);
+    bool res = origin(pos, face, playerPos, hasDestroyedBlock);
+    if (hasDestroyedBlock) {
+        OnPlayerModifiedBlock(pos);
+    }
+    return res;
 }
 
 LL_TYPE_INSTANCE_HOOK(

@@ -26,6 +26,7 @@ namespace MapCacheManager {
         uint8_t lightLevels[REGION_SIZE * REGION_SIZE];          // 打包光照缓存: (skyLight << 4) | blockLight
         std::vector<std::string> biomeTable;                    // 生物群系名称表 (去重)
         uint8_t biomeCells[BIOME_CELLS_PER_REGION * BIOME_CELLS_PER_REGION] = {0}; // 生物群系索引
+        uint64_t renderedChunks[4] = {0, 0, 0, 0};               // 256 bits: 已准确渲染并锁定的 16x16 区块位图 (16x16 区块/区域)
         bool dirty = false;
         bool textureDirty = true;
         int dimId = -1;                                         // 所属维度 ID (0=Overworld, 1=Nether, 2=End)
@@ -35,6 +36,22 @@ namespace MapCacheManager {
         RegionData() {
             std::fill(std::begin(heights), std::end(heights), HEIGHT_UNKNOWN);
             std::fill(std::begin(lightLevels), std::end(lightLevels), (uint8_t)0xF0);
+        }
+
+        bool IsChunkRendered(int localCx, int localCz) const {
+            if (localCx < 0 || localCx >= 16 || localCz < 0 || localCz >= 16) return false;
+            int bit = localCz * 16 + localCx;
+            return (renderedChunks[bit >> 6] & (1ULL << (bit & 63))) != 0;
+        }
+
+        void SetChunkRendered(int localCx, int localCz, bool rendered) {
+            if (localCx < 0 || localCx >= 16 || localCz < 0 || localCz >= 16) return;
+            int bit = localCz * 16 + localCx;
+            if (rendered) {
+                renderedChunks[bit >> 6] |= (1ULL << (bit & 63));
+            } else {
+                renderedChunks[bit >> 6] &= ~(1ULL << (bit & 63));
+            }
         }
     };
 
@@ -130,7 +147,9 @@ namespace MapCacheManager {
 
     void Init();
     void Shutdown();
-    void UpdateFromScan(int targetDim, int centerX, int centerZ, mce::Color scanColors[MAP_DATA_SIZE][MAP_DATA_SIZE], float scanHeights[MAP_DATA_SIZE][MAP_DATA_SIZE], bool isCave = false, uint8_t (*scanLights)[MAP_DATA_SIZE] = nullptr);
+    void UpdateFromScan(int targetDim, int centerX, int centerZ, mce::Color scanColors[MAP_DATA_SIZE][MAP_DATA_SIZE], float scanHeights[MAP_DATA_SIZE][MAP_DATA_SIZE], bool isCave = false, uint8_t (*scanLights)[MAP_DATA_SIZE] = nullptr, const std::vector<uint64_t>* completedChunks = nullptr);
+    bool IsChunkLocked(int chunkX, int chunkZ, bool isCave);
+    void UnlockChunksNearBlock(int worldX, int worldZ);
     bool FetchRegionTextureData(uint64_t hash, uint8_t* outBuffer, bool forceCopy = false);
 
     // [四叉树多级金字塔] 检查并烘焙降采样分支纹理 (Level 1 = 2x2 区域, Level 2 = 4x4 区域)

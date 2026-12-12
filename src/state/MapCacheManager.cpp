@@ -391,6 +391,19 @@ namespace MapCacheManager {
             std::fill(std::begin(reg.lightLevels), std::end(reg.lightLevels), (uint8_t)0xF0);
         }
 
+        // [区块渲染锁定段] 向后兼容：旧版本缓存无此段，保持全 0（允许刷新一次后自动锁定）
+        std::fill(std::begin(reg.renderedChunks), std::end(reg.renderedChunks), 0ULL);
+        std::streamoff curPosAfterLight = in.tellg();
+        constexpr std::streamoff kChunkLockFooterSize = (std::streamoff)(sizeof(uint32_t) * 2 + sizeof(reg.renderedChunks));
+        if (curPosAfterLight >= 0 && fileSize - curPosAfterLight >= kChunkLockFooterSize) {
+            uint32_t magic = 0, version = 0;
+            in.read((char*)&magic, sizeof(magic));
+            in.read((char*)&version, sizeof(version));
+            if (magic == 0x434D434Bu && version == 3u) {
+                in.read((char*)reg.renderedChunks, sizeof(reg.renderedChunks));
+            }
+        }
+
         int rx = 0, rz = 0;
         bool hasRegionCoords = false;
         size_t regPos = filePath.rfind("region_");
@@ -419,6 +432,11 @@ namespace MapCacheManager {
             out.write((const char*)reg.heights, sizeof(reg.heights));
             WriteBiomeSection(out, reg);
             out.write((const char*)reg.lightLevels, sizeof(reg.lightLevels));
+            constexpr uint32_t chunkLockMagic = 0x434D434Bu;
+            constexpr uint32_t chunkLockVersion = 3u;
+            out.write((const char*)&chunkLockMagic, sizeof(chunkLockMagic));
+            out.write((const char*)&chunkLockVersion, sizeof(chunkLockVersion));
+            out.write((const char*)reg.renderedChunks, sizeof(reg.renderedChunks));
             out.flush();
             bool ok = !out.fail();
             out.close();
@@ -456,6 +474,7 @@ namespace MapCacheManager {
                 std::memcpy(it->second->lightLevels, updatedData->lightLevels, sizeof(it->second->lightLevels));
                 std::memcpy(it->second->biomeCells, updatedData->biomeCells, sizeof(it->second->biomeCells));
                 it->second->biomeTable = updatedData->biomeTable;
+                std::memcpy(it->second->renderedChunks, updatedData->renderedChunks, sizeof(it->second->renderedChunks));
             }
             it->second->textureDirty = true;
             it->second->dirty = false;
@@ -1060,7 +1079,69 @@ namespace MapCacheManager {
         ReleaseCacheLock();
     }
 
-    void UpdateFromScan(int targetDim, int centerX, int centerZ, mce::Color scanColors[MAP_DATA_SIZE][MAP_DATA_SIZE], float scanHeights[MAP_DATA_SIZE][MAP_DATA_SIZE], bool isCave, uint8_t (*scanLights)[MAP_DATA_SIZE]) {
+    bool IsChunkLocked(int chunkX, int chunkZ, bool isCave) {
+        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        if (g_cacheDir.empty()) return false;
+        int worldX = chunkX << 4;
+        int worldZ = chunkZ << 4;
+        int rx = (worldX < 0 ? (worldX + 1) / REGION_SIZE - 1 : worldX / REGION_SIZE);
+        int rz = (worldZ < 0 ? (worldZ + 1) / REGION_SIZE - 1 : worldZ / REGION_SIZE);
+        uint64_t hash = GetRegionHash(rx, rz, isCave);
+        auto it = g_loadedRegions.find(hash);
+        if (it == g_loadedRegions.end() || it->second == nullptr) return false;
+        RegionData* reg = it->second;
+        int localCx = (worldX - rx * REGION_SIZE) >> 4;
+        int localCz = (worldZ - rz * REGION_SIZE) >> 4;
+        if (!reg->IsChunkRendered(localCx, localCz)) return false;
+
+        // 保底防黑块：主世界/下界地表若区块内仍存在未渲染透明/黑像素，绝不视为已锁定
+        if (!isCave && reg->dimId != 2) {
+            int baseX = localCx << 4;
+            int baseZ = localCz << 4;
+            for (int lz = 0; lz < 16; ++lz) {
+                int row = (baseZ + lz) * REGION_SIZE + baseX;
+                for (int lx = 0; lx < 16; ++lx) {
+                    if (reg->colors[(row + lx) * 4 + 3] < 10) {
+                        reg->SetChunkRendered(localCx, localCz, false);
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    void UnlockChunksNearBlock(int worldX, int worldZ) {
+        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        if (g_cacheDir.empty()) return;
+        int minCx = (worldX - 2) >> 4;
+        int maxCx = (worldX + 2) >> 4;
+        int minCz = (worldZ - 2) >> 4;
+        int maxCz = (worldZ + 2) >> 4;
+        for (int isCaveIdx = 0; isCaveIdx < 2; ++isCaveIdx) {
+            bool isCave = (isCaveIdx != 0);
+            for (int cz = minCz; cz <= maxCz; ++cz) {
+                for (int cx = minCx; cx <= maxCx; ++cx) {
+                    int wx = cx << 4;
+                    int wz = cz << 4;
+                    int rx = (wx < 0 ? (wx + 1) / REGION_SIZE - 1 : wx / REGION_SIZE);
+                    int rz = (wz < 0 ? (wz + 1) / REGION_SIZE - 1 : wz / REGION_SIZE);
+                    uint64_t hash = GetRegionHash(rx, rz, isCave);
+                    auto it = g_loadedRegions.find(hash);
+                    if (it != g_loadedRegions.end() && it->second != nullptr) {
+                        int localCx = (wx - rx * REGION_SIZE) >> 4;
+                        int localCz = (wz - rz * REGION_SIZE) >> 4;
+                        if (it->second->IsChunkRendered(localCx, localCz)) {
+                            it->second->SetChunkRendered(localCx, localCz, false);
+                            it->second->dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    void UpdateFromScan(int targetDim, int centerX, int centerZ, mce::Color scanColors[MAP_DATA_SIZE][MAP_DATA_SIZE], float scanHeights[MAP_DATA_SIZE][MAP_DATA_SIZE], bool isCave, uint8_t (*scanLights)[MAP_DATA_SIZE], const std::vector<uint64_t>* completedChunks) {
         if (!MapRenderState::g_loadNewChunks && !MapRenderState::g_updateChunks) return;
         std::lock_guard<std::mutex> lock(g_cacheMutex);
         if (g_cacheDir.empty()) return; // 未进世界前禁止写入
@@ -1146,6 +1227,9 @@ namespace MapCacheManager {
                 if (!region) continue;
 
                 int localX = worldX - (rx * REGION_SIZE); int localZ = worldZ - (rz * REGION_SIZE);
+                // 已准确渲染并锁定的区块禁止被重复扫描覆盖，除非玩家操作使其解锁
+                if (region->IsChunkRendered(localX >> 4, localZ >> 4)) continue;
+
                 float currentY = scanHeights[x][z];
                 int index = (localZ * REGION_SIZE + localX) * 4;
 
@@ -1165,6 +1249,43 @@ namespace MapCacheManager {
                 region->heights[heightIndex] = (int16_t)std::clamp(currentY, -64.0f, 320.0f);
                 if (scanLights) {
                     region->lightLevels[heightIndex] = scanLights[x][z];
+                }
+            }
+        }
+
+        // 标记本次扫描完整、无错完成的区块为已锁定，后续到达不再重复刷新（除非玩家操作变动）
+        if (completedChunks && !completedChunks->empty()) {
+            for (uint64_t chunkKey : *completedChunks) {
+                int32_t chunkX = (int32_t)(uint32_t)(chunkKey >> 32);
+                int32_t chunkZ = (int32_t)(uint32_t)(chunkKey & 0xFFFFFFFFu);
+                int worldX = (int)chunkX << 4;
+                int worldZ = (int)chunkZ << 4;
+                int rx = (worldX < 0 ? (worldX + 1) / REGION_SIZE - 1 : worldX / REGION_SIZE);
+                int rz = (worldZ < 0 ? (worldZ + 1) / REGION_SIZE - 1 : worldZ / REGION_SIZE);
+                uint64_t hash = GetRegionHash(rx, rz, isCave);
+                RegionData* region = nullptr;
+                auto it = g_loadedRegions.find(hash);
+                if (it == g_loadedRegions.end() || it->second == nullptr) {
+                    RegionData* newRegion = new RegionData();
+                    newRegion->dimId = targetDim;
+                    newRegion->saveDir = dir;
+                    std::string filePath = dir + "region_" + std::to_string(rx) + "_" + std::to_string(rz) + ".bin";
+                    LoadRegionFromFile(filePath, *newRegion, isCave);
+                    newRegion->textureDirty = true;
+                    g_loadedRegions[hash] = newRegion;
+                    s_existingRegionFiles.insert(hash);
+                    s_dirtyTextureHashes.insert(hash);
+                    region = newRegion;
+                } else {
+                    region = it->second;
+                }
+                if (region) {
+                    int localCx = (worldX - rx * REGION_SIZE) >> 4;
+                    int localCz = (worldZ - rz * REGION_SIZE) >> 4;
+                    if (!region->IsChunkRendered(localCx, localCz)) {
+                        region->SetChunkRendered(localCx, localCz, true);
+                        region->dirty = true;
+                    }
                 }
             }
         }
