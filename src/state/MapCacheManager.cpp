@@ -1111,6 +1111,16 @@ namespace MapCacheManager {
         return true;
     }
 
+    void UnlockAllLoadedChunks() {
+        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        for (auto& pair : g_loadedRegions) {
+            if (pair.second != nullptr) {
+                std::fill(std::begin(pair.second->renderedChunks), std::end(pair.second->renderedChunks), 0ULL);
+                pair.second->dirty = true;
+            }
+        }
+    }
+
     void UnlockChunksNearBlock(int worldX, int worldZ) {
         std::lock_guard<std::mutex> lock(g_cacheMutex);
         if (g_cacheDir.empty()) return;
@@ -1757,6 +1767,13 @@ namespace MapCacheManager {
         {
             std::lock_guard<std::mutex> lock(g_cacheMutex);
             if (g_cacheDir.empty()) return 0;
+            // 显式重载全部区域时不再将旧锁状态写回磁盘
+            for (auto& pair : g_loadedRegions) {
+                if (pair.second) {
+                    std::fill(std::begin(pair.second->renderedChunks), std::end(pair.second->renderedChunks), 0ULL);
+                    pair.second->dirty = true;
+                }
+            }
             FlushDirtyRegionsUnlocked();
             for (auto& pair : g_loadedRegions) {
                 if (pair.second) delete pair.second;
@@ -1842,6 +1859,9 @@ namespace MapCacheManager {
                         if (fileExists) {
                             LoadRegionFromFile(filePath, *(it->second), isCave);
                         }
+                        // 显式重载视野区域时解除区块渲染锁，确保 PlayerHook 能真正重新采样并写回新颜色
+                        std::fill(std::begin(it->second->renderedChunks), std::end(it->second->renderedChunks), 0ULL);
+                        it->second->dirty = true;
                         it->second->textureDirty = true;
                         s_dirtyTextureHashes.insert(hash);
                         it->second->lastAccessTick = g_accessTickCounter.fetch_add(1, std::memory_order_relaxed);

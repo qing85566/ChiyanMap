@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <filesystem>
 #include "hooks/PlayerHook.h"
+#include "render/EmbeddedMinecraftFont.h"
 #include "state/MapCacheManager.h"
 #include "state/WaypointManager.h"
 #include "state/DeathPointManager.h"
@@ -599,6 +600,26 @@ namespace DX11Hook {
         return CursorHelper::IsMinecraftNativeScreenOpen(g_clientInstance);
     }
 
+    // [原版点击音效] 调用 ClientInstance::playUI("random.click")，SEH 保护防止状态切换瞬间空指针异常
+    inline void SafePlayUISoundImpl(ClientInstance* ci, std::string const* soundName, float volume, float pitch) noexcept {
+        __try {
+            ci->playUI(*soundName, volume, pitch);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
+    inline bool g_suppressClickSoundThisFrame = false;
+
+    inline void SuppressClickSoundThisFrame() noexcept {
+        g_suppressClickSoundThisFrame = true;
+    }
+
+    inline void PlayVanillaClickSound(float volume = 0.8f, float pitch = 1.0f) noexcept {
+        if (!MapRenderState::uiClickSound) return;
+        if (!g_clientInstance) return;
+        static const std::string kClickSound = "random.click";
+        SafePlayUISoundImpl(g_clientInstance, &kClickSound, volume, pitch);
+    }
+
     inline HCURSOR SafeSetCursorInternal(HCURSOR hCursor) {
         g_allowInternalSetCursor.store(true);
         HCURSOR old = nullptr;
@@ -1108,7 +1129,7 @@ namespace DX11Hook {
                     !MapRenderState::showBigMapSettings && !MapRenderState::showMiniMapSettings &&
                     !MapRenderState::showHotkeySettings && !MapRenderState::showCaveSettings &&
                     !MapRenderState::showExportPNGScreen && !MapRenderState::showSeedMap &&
-                    !MapRenderState::showAnarchySettings) {
+                    !MapRenderState::showAnarchySettings && !MapRenderState::showUnifiedSettings) {
                     ImGui::ClearActiveID();
                 }
                 bool const wasHeld = g_tabHeld.exchange(true);
@@ -1258,7 +1279,11 @@ namespace DX11Hook {
                 break;
             case HotkeyAction::ToggleAnarchySettings: // 无规则探测设置
                 NativeIME::Close();
-                MapRenderState::showAnarchySettings = !MapRenderState::showAnarchySettings;
+                if (MapRenderState::showUnifiedSettings && MapRenderState::settingsActiveTab == (int)MapRenderState::SettingsTab::Anarchy) {
+                    MapRenderState::CloseUnifiedSettings();
+                } else {
+                    MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::Anarchy);
+                }
                 break;
             case HotkeyAction::ToggleDrawingMode: // 涂鸦标注模式
                 if (!MapRenderState::showBigMap) {
@@ -1424,7 +1449,7 @@ namespace DX11Hook {
                 !MapRenderState::showDeathPointUI && !MapRenderState::showBigMapSettings && 
                 !MapRenderState::showMiniMapSettings && !MapRenderState::showHotkeySettings && 
                 !MapRenderState::showCaveSettings && !MapRenderState::showExportPNGScreen && 
-                !MapRenderState::showSeedMap && !MapRenderState::showAnarchySettings) {
+                !MapRenderState::showSeedMap && !MapRenderState::showAnarchySettings && !MapRenderState::showUnifiedSettings) {
                 if (ImGui::GetCurrentContext()) {
                     ImGui::ClearActiveID();
                 }
@@ -1557,6 +1582,15 @@ namespace DX11Hook {
             // 1. 涂鸦标注模式打开时优先撤销/重做涂鸦图元；
             // 2. 快捷键设置面板打开且非监听态时，撤销快捷键修改；
             // 3. 路径点管理器或全屏大地图打开时，恢复最近删除的路径点。
+            if ((uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)) {
+                bool ctrlDownF = (ReadPhysicalKeyState(VK_CONTROL) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_LCONTROL) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_RCONTROL) & 0x8000) != 0;
+                bool shiftDownF = (ReadPhysicalKeyState(VK_SHIFT) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_LSHIFT) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_RSHIFT) & 0x8000) != 0;
+                if (ctrlDownF && !shiftDownF && wParam == 'F' &&
+                    MapRenderState::showUnifiedSettings && MapRenderState::g_listeningHotkey == nullptr) {
+                    MapRenderState::settingsFocusSearchRequested = true;
+                    return 1;
+                }
+            }
             if (!isTyping && (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)) {
                 bool ctrlDown = (ReadPhysicalKeyState(VK_CONTROL) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_LCONTROL) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_RCONTROL) & 0x8000) != 0;
                 bool shiftDown = (ReadPhysicalKeyState(VK_SHIFT) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_LSHIFT) & 0x8000) != 0 || (ReadPhysicalKeyState(VK_RSHIFT) & 0x8000) != 0;
@@ -1574,7 +1608,7 @@ namespace DX11Hook {
                             }
                             return 1;
                         }
-                    } else if (MapRenderState::showHotkeySettings && MapRenderState::g_listeningHotkey == nullptr) {
+                    } else if ((MapRenderState::showHotkeySettings || (MapRenderState::showUnifiedSettings && MapRenderState::settingsActiveTab == (int)MapRenderState::SettingsTab::Hotkeys)) && MapRenderState::g_listeningHotkey == nullptr) {
                         if (wParam == 'Z' && !shiftDown) {
                             MapRenderState::g_hotkeyUndoRequested.store(true);
                             return 1;
@@ -1691,13 +1725,19 @@ namespace DX11Hook {
                         MapRenderState::showConnectMapModal = false;
                     } else if (MapRenderState::showMapSelectionUI) {
                         MapRenderState::showMapSelectionUI = false;
+                    } else if (MapRenderState::showUnifiedSettings) {
+                        MapRenderState::CloseUnifiedSettings();
                     } else if (MapRenderState::showHotkeySettings) {
                         MapRenderState::showHotkeySettings = false;
                         MapRenderState::g_listeningHotkey = nullptr;
                     } else if (MapRenderState::showMiniMapPosSettings) {
                         MapRenderState::showMiniMapPosSettings = false;
                         MapRenderState::showBigMap = true;
-                        MapRenderState::showMiniMapSettings = true;
+                        if (MapRenderState::settingsReturnOnClose) {
+                            MapRenderState::ReturnToSettingsIfNeeded();
+                        } else {
+                            MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::MiniMap);
+                        }
                     } else if (MapRenderState::showMiniMapSettings) {
                         MapRenderState::showMiniMapSettings = false;
                     } else if (MapRenderState::showBigMapSettings) {
@@ -1712,6 +1752,7 @@ namespace DX11Hook {
                         }
                     } else if (MapRenderState::showSeedMap) {
                         MapRenderState::showSeedMap = false;
+                        MapRenderState::ReturnToSettingsIfNeeded();
                     } else if (MapRenderState::showWaypointUI) {
                         MapRenderState::showWaypointUI = false;
                         MapRenderState::addWaypointFromBigMap = false;
@@ -1782,6 +1823,55 @@ namespace DX11Hook {
         return CallWindowProc(oWndProc, hWnd, uMsg, wParam, lParam);
     }
 
+    inline int g_appliedUiFontMode = -1;
+    inline bool g_appliedForceUnicodeFont = false;
+    inline std::string g_appliedUiLang = "";
+    inline bool g_loadedPixelFont = false;
+    inline std::string g_loadedPixelFontName = "";
+    // 仅在纯英文/拉丁语系且未开启“强制 Unicode”时非空：用于含中文/非拉丁字符的单个文本框、路径点与标签实时切换为 GNU Unifont
+    inline ImFont* g_pixelUnicodeFont = nullptr;
+
+    inline bool TextNeedsUnicodePixelFont(const char* text) {
+        if (!text) return false;
+        const unsigned char* p = reinterpret_cast<const unsigned char*>(text);
+        while (*p) {
+            if (*p >= 0xC2) {
+                unsigned int cp = 0;
+                if ((*p & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
+                    cp = ((*p & 0x1F) << 6) | (p[1] & 0x3F);
+                    p += 2;
+                } else if ((*p & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+                    cp = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+                    p += 3;
+                } else if ((*p & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
+                    cp = ((*p & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F);
+                    p += 4;
+                } else {
+                    ++p;
+                    continue;
+                }
+                if (cp >= 0x0100 && cp != 0x0178 && !(cp >= 0x0391 && cp <= 0x03C9)) {
+                    return true;
+                }
+            } else {
+                ++p;
+            }
+        }
+        return false;
+    }
+
+    inline ImFont* PickFontForText(const char* text) {
+        if (g_pixelUnicodeFont != nullptr && TextNeedsUnicodePixelFont(text)) {
+            return g_pixelUnicodeFont;
+        }
+        return ImGui::GetFont();
+    }
+
+    inline bool IsMixedOrNonLatinLanguage(const std::string& lang) {
+        return lang == "zh_CN" || lang == "zh_TW" || lang == "ja" || lang == "ko" ||
+               lang == "th" || lang == "ru" || lang == "uk" || lang == "vi";
+    }
+
     inline void InitImGuiFonts(ImGuiIO& io) {
         io.Fonts->Clear();
 
@@ -1789,16 +1879,117 @@ namespace DX11Hook {
         config.OversampleH = 1;
         config.OversampleV = 1;
 
+        g_loadedPixelFont = false;
+        g_loadedPixelFontName.clear();
+        g_pixelUnicodeFont = nullptr;
+        InputIMEHelper::g_pickFontForText = nullptr;
+        g_appliedUiFontMode = std::clamp(MapRenderState::uiFontMode, 0, 1);
+        g_appliedForceUnicodeFont = MapRenderState::forceUnicodeFont;
+        g_appliedUiLang = LanguageManager::g_currentLanguage;
+
+        bool loadedBase = false;
+        if (g_appliedUiFontMode == 0) {
+            const auto& unifontData = EmbeddedMinecraftFont::GetUnifontData();
+            const auto& mojangData  = EmbeddedMinecraftFont::GetMojangData();
+            bool useUnifontForAscii = g_appliedForceUnicodeFont || IsMixedOrNonLatinLanguage(g_appliedUiLang);
+
+            ImFontConfig pxCfg;
+            pxCfg.OversampleH = 1;
+            pxCfg.OversampleV = 1;
+            pxCfg.PixelSnapH = true;
+            pxCfg.FontDataOwnedByAtlas = false; // 静态缓存持有内存，避免 ImGui 重复释放
+
+            if (!useUnifontForAscii && !mojangData.empty()) {
+                // 纯英文/拉丁语系且未开启“强制 Unicode”：英文等字符使用 Mojang-Regular.ttf
+                ImFont* base = io.Fonts->AddFontFromMemoryTTF(
+                    const_cast<uint8_t*>(mojangData.data()), (int)mojangData.size(),
+                    18.0f, &pxCfg, io.Fonts->GetGlyphRangesDefault()
+                );
+                if (base != nullptr) {
+                    pxCfg.MergeMode = true;
+                    // 中文等非 ASCII 字符回退使用 gnu-unifont-16px-square.ttf（MergeMode 不覆盖基础字库已有的英文字符）
+                    if (!unifontData.empty()) {
+                        io.Fonts->AddFontFromMemoryTTF(
+                            const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                            18.0f, &pxCfg, io.Fonts->GetGlyphRangesCyrillic()
+                        );
+                        io.Fonts->AddFontFromMemoryTTF(
+                            const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                            18.0f, &pxCfg, io.Fonts->GetGlyphRangesVietnamese()
+                        );
+                        io.Fonts->AddFontFromMemoryTTF(
+                            const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                            18.0f, &pxCfg, io.Fonts->GetGlyphRangesChineseFull()
+                        );
+                    }
+                    g_loadedPixelFont = true;
+                    g_loadedPixelFontName = "Mojang + Unifont";
+                    loadedBase = true;
+                    config.MergeMode = true;
+
+                    // 额外构建一份纯 GNU Unifont 字库，供英文界面下含中文/非拉丁字符的单个文本框、路径点名称与标签实时切换
+                    if (!unifontData.empty()) {
+                        ImFontConfig uniCfg;
+                        uniCfg.OversampleH = 1;
+                        uniCfg.OversampleV = 1;
+                        uniCfg.PixelSnapH = true;
+                        uniCfg.FontDataOwnedByAtlas = false;
+                        g_pixelUnicodeFont = io.Fonts->AddFontFromMemoryTTF(
+                            const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                            18.0f, &uniCfg, io.Fonts->GetGlyphRangesCyrillic()
+                        );
+                        if (g_pixelUnicodeFont != nullptr) {
+                            uniCfg.MergeMode = true;
+                            io.Fonts->AddFontFromMemoryTTF(
+                                const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                                18.0f, &uniCfg, io.Fonts->GetGlyphRangesVietnamese()
+                            );
+                            io.Fonts->AddFontFromMemoryTTF(
+                                const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                                18.0f, &uniCfg, io.Fonts->GetGlyphRangesChineseFull()
+                            );
+                            InputIMEHelper::g_pickFontForText = &PickFontForText;
+                        }
+                    }
+                }
+            }
+
+            if (!loadedBase && !unifontData.empty()) {
+                // 强制 Unicode 或中英混排语系：统一使用 gnu-unifont-16px-square.ttf
+                ImFont* base = io.Fonts->AddFontFromMemoryTTF(
+                    const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                    18.0f, &pxCfg, io.Fonts->GetGlyphRangesCyrillic()
+                );
+                if (base != nullptr) {
+                    pxCfg.MergeMode = true;
+                    io.Fonts->AddFontFromMemoryTTF(
+                        const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                        18.0f, &pxCfg, io.Fonts->GetGlyphRangesVietnamese()
+                    );
+                    io.Fonts->AddFontFromMemoryTTF(
+                        const_cast<uint8_t*>(unifontData.data()), (int)unifontData.size(),
+                        18.0f, &pxCfg, io.Fonts->GetGlyphRangesChineseFull()
+                    );
+                    g_loadedPixelFont = true;
+                    g_loadedPixelFontName = EmbeddedMinecraftFont::kUnifontDisplayName;
+                    loadedBase = true;
+                    config.MergeMode = true;
+                }
+            }
+        }
+
         std::string baseFont = "c:\\Windows\\Fonts\\segoeui.ttf";
         if (!std::filesystem::exists(baseFont)) baseFont = "c:\\Windows\\Fonts\\arial.ttf";
 
-        if (std::filesystem::exists(baseFont)) {
-            io.Fonts->AddFontFromFileTTF(baseFont.c_str(), 18.0f, &config, io.Fonts->GetGlyphRangesCyrillic());
-            config.MergeMode = true;
-            io.Fonts->AddFontFromFileTTF(baseFont.c_str(), 18.0f, &config, io.Fonts->GetGlyphRangesVietnamese());
-        } else {
-            io.Fonts->AddFontDefault();
-            config.MergeMode = true;
+        if (!loadedBase) {
+            if (std::filesystem::exists(baseFont)) {
+                io.Fonts->AddFontFromFileTTF(baseFont.c_str(), 18.0f, &config, io.Fonts->GetGlyphRangesCyrillic());
+                config.MergeMode = true;
+                io.Fonts->AddFontFromFileTTF(baseFont.c_str(), 18.0f, &config, io.Fonts->GetGlyphRangesVietnamese());
+            } else {
+                io.Fonts->AddFontDefault();
+                config.MergeMode = true;
+            }
         }
 
         std::string cnHan = "c:\\Windows\\Fonts\\msyh.ttc";
@@ -2051,12 +2242,13 @@ namespace DX11Hook {
     }
 
     inline WaypointLabelAABB CalcWaypointLabelAABB(ImVec2 center, const std::string& name, float size, float uiScale, const std::string& extraSubText = "") {
-        ImFont* font = ImGui::GetFont();
-        float fontSize = ImGui::GetFontSize();
+        (void)uiScale;
+        ImFont* font = PickFontForText(name.c_str());
+        float fontSize = ImGui::GetFontSize() / std::max(0.01f, ImGui::GetIO().FontGlobalScale);
         ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, name.c_str());
-        float padX = 5.0f * uiScale;
-        float padY = 2.0f * uiScale;
-        float textTopY = center.y + size + 3.0f * uiScale;
+        float padX = 5.0f;
+        float padY = 2.0f;
+        float textTopY = center.y + size + 3.0f;
         float leftX = center.x - textSize.x * 0.5f - padX;
         float rightX = center.x + textSize.x * 0.5f + padX;
         float topY = textTopY - padY;
@@ -2069,12 +2261,12 @@ namespace DX11Hook {
             float subRight = center.x + subSize.x * 0.5f + padX;
             leftX = std::min(leftX, subLeft);
             rightX = std::max(rightX, subRight);
-            botY += subSize.y + 2.0f * uiScale;
+            botY += subSize.y + 2.0f;
         }
 
-        leftX = std::min(leftX, center.x - size - 2.0f * uiScale);
-        rightX = std::max(rightX, center.x + size + 2.0f * uiScale);
-        topY = std::min(topY, center.y - size - 2.0f * uiScale);
+        leftX = std::min(leftX, center.x - size - 2.0f);
+        rightX = std::max(rightX, center.x + size + 2.0f);
+        topY = std::min(topY, center.y - size - 2.0f);
 
         return { ImVec2(leftX, topY), ImVec2(rightX, botY) };
     }
@@ -2095,33 +2287,33 @@ namespace DX11Hook {
         draw_list->AddConvexPolyFilled(pts, 4, col32);
         draw_list->AddPolyline(pts, 4, outline, ImDrawFlags_Closed, isTemp ? 2.2f : 1.5f);
 
-        // [密集聚合徽章] 当当前屏幕位置重叠了多个路径点时，在图标右上角标注聚合数
+        // [密集聚合徽章] 当当前屏幕位置重叠了多个路径点时，在图标右上角标注聚合数（不受全局 UI 缩放影响）
         if (!isEdge && clusterCount > 1) {
             char badgeBuf[16];
             snprintf(badgeBuf, sizeof(badgeBuf), "+%d", clusterCount - 1);
             ImFont* font = ImGui::GetFont();
-            float bFontSize = std::max(10.0f * MapRenderState::globalUIScale, 9.0f);
+            float bFontSize = 10.0f;
             ImVec2 bTextSz = font->CalcTextSizeA(bFontSize, FLT_MAX, 0.0f, badgeBuf);
-            float bPadX = 3.5f * MapRenderState::globalUIScale;
-            float bPadY = 1.0f * MapRenderState::globalUIScale;
-            float badgeCenterX = center.x + size * 0.75f + 3.0f * MapRenderState::globalUIScale;
-            float badgeCenterY = center.y - size * 0.75f - 2.0f * MapRenderState::globalUIScale;
+            float bPadX = 3.5f;
+            float bPadY = 1.0f;
+            float badgeCenterX = center.x + size * 0.75f + 3.0f;
+            float badgeCenterY = center.y - size * 0.75f - 2.0f;
             ImVec2 bMin(badgeCenterX - bTextSz.x * 0.5f - bPadX, badgeCenterY - bTextSz.y * 0.5f - bPadY);
             ImVec2 bMax(badgeCenterX + bTextSz.x * 0.5f + bPadX, badgeCenterY + bTextSz.y * 0.5f + bPadY);
-            draw_list->AddRectFilled(bMin, bMax, IM_COL32(16, 20, 28, 225), 4.0f * MapRenderState::globalUIScale);
-            draw_list->AddRect(bMin, bMax, IM_COL32(255, 215, 80, 230), 4.0f * MapRenderState::globalUIScale, 0, 1.0f);
+            draw_list->AddRectFilled(bMin, bMax, IM_COL32(16, 20, 28, 225), 4.0f);
+            draw_list->AddRect(bMin, bMax, IM_COL32(255, 215, 80, 230), 4.0f, 0, 1.0f);
             draw_list->AddText(font, bFontSize, ImVec2(badgeCenterX - bTextSz.x * 0.5f, badgeCenterY - bTextSz.y * 0.5f), IM_COL32(255, 235, 120, 255), badgeBuf);
         }
         
         if (!isEdge && !name.empty() && showLabel) {
-            ImFont* font = ImGui::GetFont();
-            float fontSize = ImGui::GetFontSize();
+            ImFont* font = PickFontForText(name.c_str());
+            float fontSize = ImGui::GetFontSize() / std::max(0.01f, ImGui::GetIO().FontGlobalScale);
             ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, name.c_str());
-            ImVec2 textPos(center.x - textSize.x / 2.0f, center.y + size + 3.0f * MapRenderState::globalUIScale);
+            ImVec2 textPos(center.x - textSize.x / 2.0f, center.y + size + 3.0f);
             if (MapRenderState::renderWaypointBackgrounds) {
-                float padX = 4.0f * MapRenderState::globalUIScale;
-                float padY = 1.5f * MapRenderState::globalUIScale;
-                float rounding = 3.5f * MapRenderState::globalUIScale;
+                float padX = 4.0f;
+                float padY = 1.5f;
+                float rounding = 3.5f;
                 ImU32 bgCol = IM_COL32(12, 14, 18, isEnabled ? 155 : 75);
                 draw_list->AddRectFilled(
                     ImVec2(textPos.x - padX, textPos.y - padY),
@@ -2134,11 +2326,11 @@ namespace DX11Hook {
             if (!extraSubText.empty()) {
                 float subFontSize = fontSize * 0.82f;
                 ImVec2 subSize = font->CalcTextSizeA(subFontSize, FLT_MAX, 0.0f, extraSubText.c_str());
-                ImVec2 subPos(center.x - subSize.x / 2.0f, textPos.y + textSize.y + (MapRenderState::renderWaypointBackgrounds ? 2.5f * MapRenderState::globalUIScale : 1.0f));
+                ImVec2 subPos(center.x - subSize.x / 2.0f, textPos.y + textSize.y + (MapRenderState::renderWaypointBackgrounds ? 2.5f : 1.0f));
                 if (MapRenderState::renderWaypointBackgrounds) {
-                    float padX = 3.5f * MapRenderState::globalUIScale;
-                    float padY = 1.0f * MapRenderState::globalUIScale;
-                    float rounding = 3.0f * MapRenderState::globalUIScale;
+                    float padX = 3.5f;
+                    float padY = 1.0f;
+                    float rounding = 3.0f;
                     ImU32 bgCol = IM_COL32(12, 14, 18, isEnabled ? 140 : 65);
                     draw_list->AddRectFilled(
                         ImVec2(subPos.x - padX, subPos.y - padY),
@@ -2161,14 +2353,14 @@ namespace DX11Hook {
         draw_list->AddLine(ImVec2(center.x - size, center.y + size), ImVec2(center.x + size, center.y - size), IM_COL32(235, 45, 45, 255), 2.5f);
         
         if (!isEdge && !name.empty()) {
-            ImFont* font = ImGui::GetFont();
-            float fontSize = ImGui::GetFontSize();
+            ImFont* font = PickFontForText(name.c_str());
+            float fontSize = ImGui::GetFontSize() / std::max(0.01f, ImGui::GetIO().FontGlobalScale);
             ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, name.c_str());
-            ImVec2 textPos(center.x - textSize.x / 2.0f, center.y + size + 3.0f * MapRenderState::globalUIScale);
+            ImVec2 textPos(center.x - textSize.x / 2.0f, center.y + size + 3.0f);
             if (MapRenderState::renderWaypointBackgrounds) {
-                float padX = 4.0f * MapRenderState::globalUIScale;
-                float padY = 1.5f * MapRenderState::globalUIScale;
-                float rounding = 3.5f * MapRenderState::globalUIScale;
+                float padX = 4.0f;
+                float padY = 1.5f;
+                float rounding = 3.5f;
                 draw_list->AddRectFilled(
                     ImVec2(textPos.x - padX, textPos.y - padY),
                     ImVec2(textPos.x + textSize.x + padX, textPos.y + textSize.y + padY),
@@ -2388,8 +2580,9 @@ namespace DX11Hook {
     inline void RenderSingle3DWaypointMarker(ImDrawList* drawList, const Waypoint3DEntry& entry, float uiScale, float screenW, float screenH) {
         if (entry.alpha <= 0.001f) return;
 
-        ImFont* font = ImGui::GetFont();
-        float baseFontSize = ImGui::GetFontSize();
+        ImFont* font = PickFontForText(entry.name.c_str());
+        // 3D 悬浮标签不受全局 UI 缩放 (io.FontGlobalScale / globalUIScale) 影响
+        float baseFontSize = ImGui::GetFontSize() / std::max(0.01f, ImGui::GetIO().FontGlobalScale);
         int cr = (int)(entry.color.r * 255.0f);
         int cg = (int)(entry.color.g * 255.0f);
         int cb = (int)(entry.color.b * 255.0f);
@@ -2519,7 +2712,8 @@ namespace DX11Hook {
 
         int currentDim = MapRenderState::currentDimensionId;
         std::string curSet = WaypointManager::GetCurrentWaypointSet();
-        float uiScale = std::clamp(MapRenderState::globalUIScale * MapRenderState::waypoint3DScale, 0.25f, 3.0f);
+        // 3D 悬浮标签仅受独立的 3D 标签缩放 (waypoint3DScale) 控制，不受全局 UI 缩放影响
+        float uiScale = std::clamp(MapRenderState::waypoint3DScale, 0.25f, 3.0f);
         float edgePad = 38.0f * uiScale;
 
         static std::vector<Waypoint3DEntry> s_3dEntries;
@@ -2579,9 +2773,19 @@ namespace DX11Hook {
 
         if (entries.empty()) return;
 
-        // 计算投影与最大距离淡出
+        // 计算投影与近距隐藏 / 最大距离淡出
         int maxDist = MapRenderState::waypoint3DMaxDistance;
         for (auto& entry : entries) {
+            // 当玩家已位于路径点附近时（开启原版信标光柱时除外），隐藏其 3D 悬浮名称标签、距离与屏幕边缘方位指示
+            if (!MapRenderState::useNativeBeaconBeams) {
+                float pdx = g_playerX - entry.worldPos.x;
+                float pdy = std::abs(g_playerY - entry.worldPos.y);
+                float pdz = g_playerZ - entry.worldPos.z;
+                if ((pdx * pdx + pdz * pdz) <= 2.25f && pdy <= 2.5f) {
+                    entry.alpha = 0.0f;
+                    continue;
+                }
+            }
             // 从地面起第二格的中心高度为 +1.5f (第一格为 [0, 1]，第二格为 [1, 2])
             entry.proj = ProjectWorldToScreen(entry.worldPos + glm::vec3(0.0f, 1.5f, 0.0f), cam, screenW, screenH, edgePad);
             float d = entry.proj.distance3D;
@@ -3232,13 +3436,14 @@ namespace DX11Hook {
             addHudLine(timeBuf, IM_COL32(255, 240, 180, 255));
         }
 
-        // 统一绘制 HUD 文本
+        // 统一绘制 HUD 文本（不受全局整体 UI 缩放 io.FontGlobalScale 影响）
         if (hudLineCount > 0) {
+            float hudBaseFontSize = fontSize / std::max(0.01f, ImGui::GetIO().FontGlobalScale);
             bool inUpperHalf = (cy <= displayH * 0.5f);
             float availableH = inUpperHalf ? (displayH - (cy + IM_MAP_R + 14.0f) - 8.0f)
                                            : (cy - IM_MAP_R - 14.0f - 8.0f);
-            float maxFitFontSize = (availableH > 20.0f) ? (availableH / (hudLineCount * 1.25f)) : fontSize;
-            float hudFontSize = std::clamp(fontSize, 11.0f, std::max(11.0f, maxFitFontSize));
+            float maxFitFontSize = (availableH > 20.0f) ? (availableH / (hudLineCount * 1.25f)) : hudBaseFontSize;
+            float hudFontSize = std::clamp(hudBaseFontSize, 11.0f, std::max(11.0f, maxFitFontSize));
 
             float lineSpacing = hudFontSize * 1.25f;
             float totalTextHeight = (hudLineCount - 1) * lineSpacing + hudFontSize;
@@ -4201,7 +4406,25 @@ namespace DX11Hook {
         float displayX = ImGui::GetIO().DisplaySize.x;
         float displayY = ImGui::GetIO().DisplaySize.y;
         ImGui::SetNextWindowPos(ImVec2(displayX * 0.5f, displayY * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(480.0f * curScale, 0), ImGuiCond_Appearing); 
+        ImGui::SetNextWindowSize(ImVec2(480.0f * curScale, 0), ImGuiCond_Appearing);
+
+        // Lamium 风格统一直角暗绿配色
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg,        ImVec4(0.086f, 0.102f, 0.110f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_TitleBg,         ImVec4(0.110f, 0.125f, 0.133f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_TitleBgActive,   ImVec4(0.110f, 0.125f, 0.133f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border,          ImVec4(0.373f, 0.400f, 0.424f, 0.86f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,         ImVec4(0.047f, 0.059f, 0.067f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,  ImVec4(0.110f, 0.133f, 0.141f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_Button,          ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,   ImVec4(0.227f, 0.259f, 0.275f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,    ImVec4(0.133f, 0.204f, 0.149f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab,      ImVec4(0.345f, 0.769f, 0.322f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,ImVec4(0.400f, 0.831f, 0.337f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_Separator,       ImVec4(0.227f, 0.251f, 0.267f, 0.85f));
 
         if (ImGui::Begin(LanguageManager::GetText("EDIT_MINIMAP_POS"), &MapRenderState::showMiniMapPosSettings, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
             
@@ -4325,13 +4548,21 @@ namespace DX11Hook {
             ImGui::Spacing();
 
             float btnWidth = (availWidth - spacing) / 2.0f;
+            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.227f, 0.455f, 0.212f, 0.88f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.282f, 0.565f, 0.263f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.184f, 0.376f, 0.173f, 1.00f));
             if (ImGui::Button(LanguageManager::GetText("SAVE_AND_EXIT"), ImVec2(btnWidth, 0))) {
                 LanguageManager::SaveConfig();
                 MapRenderState::showMiniMapPosSettings = false;
                 MapRenderState::showBigMap = true;
-                MapRenderState::showMiniMapSettings = true;
+                if (MapRenderState::settingsReturnOnClose) {
+                    MapRenderState::ReturnToSettingsIfNeeded();
+                } else {
+                    MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::MiniMap);
+                }
                 initialized = false;
             }
+            ImGui::PopStyleColor(3);
             ImGui::SameLine();
             if (ImGui::Button(LanguageManager::GetText("DONT_SAVE"), ImVec2(btnWidth, 0))) {
                 MapRenderState::miniMapOffsetX = origX;
@@ -4340,11 +4571,25 @@ namespace DX11Hook {
                 MapRenderState::miniMapZoomRadius = origZoomRadius;
                 MapRenderState::showMiniMapPosSettings = false;
                 MapRenderState::showBigMap = true;
-                MapRenderState::showMiniMapSettings = true;
+                if (MapRenderState::settingsReturnOnClose) {
+                    MapRenderState::ReturnToSettingsIfNeeded();
+                } else {
+                    MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::MiniMap);
+                }
                 initialized = false;
             }
         }
         ImGui::End();
+        ImGui::PopStyleColor(12);
+        ImGui::PopStyleVar(4);
+        if (!MapRenderState::showMiniMapPosSettings) {
+            MapRenderState::showBigMap = true;
+            if (MapRenderState::settingsReturnOnClose) {
+                MapRenderState::ReturnToSettingsIfNeeded();
+            } else if (!MapRenderState::showUnifiedSettings) {
+                MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::MiniMap);
+            }
+        }
     }
 
     // [P4] 设置项搜索匹配辅助函数 (不区分大小写，支持多关键词及中英文匹配)
@@ -7260,16 +7505,29 @@ namespace DX11Hook {
         const float height = std::clamp(io.DisplaySize.y - 110.0f * curScale, 360.0f * curScale, 760.0f * curScale);
         ImGui::SetNextWindowPos(ImVec2(18.0f * curScale, 70.0f * curScale), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, OreColor(25, 29, 34, 250));
-        ImGui::PushStyleColor(ImGuiCol_Border, OreColor(79, 90, 105));
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, OreColor(18, 22, 27, 210));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * curScale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * curScale, 16.0f * curScale));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg,        ImVec4(0.086f, 0.102f, 0.110f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_TitleBg,         ImVec4(0.110f, 0.125f, 0.133f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_TitleBgActive,   ImVec4(0.110f, 0.125f, 0.133f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border,          ImVec4(0.373f, 0.400f, 0.424f, 0.86f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg,         ImVec4(0.068f, 0.082f, 0.090f, 0.88f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,         ImVec4(0.047f, 0.059f, 0.067f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Button,          ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,   ImVec4(0.227f, 0.259f, 0.275f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,    ImVec4(0.133f, 0.204f, 0.149f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_CheckMark,       ImVec4(0.345f, 0.769f, 0.322f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_Header,          ImVec4(0.227f, 0.455f, 0.212f, 0.62f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered,   ImVec4(0.212f, 0.376f, 0.204f, 0.45f));
+        ImGui::PushStyleColor(ImGuiCol_Separator,       ImVec4(0.227f, 0.251f, 0.267f, 0.85f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * curScale, 12.0f * curScale));
 
         const char* windowName = LanguageManager::GetText("SEED_MAP_TITLE");
         if (ImGui::Begin(windowName, &MapRenderState::showSeedMap,
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::TextColored(OreColor(234, 197, 79), "%s", LanguageManager::GetText("SEED_MAP_TITLE"));
+            ImGui::TextColored(ImVec4(0.384f, 0.839f, 0.345f, 1.0f), "%s", LanguageManager::GetText("SEED_MAP_TITLE"));
             ImGui::SameLine();
             ImGui::TextDisabled("%s", LanguageManager::GetText("SEED_MAP_PROFILE"));
             ImGui::Separator();
@@ -7450,8 +7708,11 @@ namespace DX11Hook {
             RenderSeedMapDetail();
         }
         ImGui::End();
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar(5);
+        ImGui::PopStyleColor(13);
+        if (!MapRenderState::showSeedMap) {
+            MapRenderState::ReturnToSettingsIfNeeded();
+        }
     }
 
     // ==========================================
@@ -7484,17 +7745,18 @@ namespace DX11Hook {
             if (ImGui::Begin("BigMapDrawerHandleWin", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
                 char handleText[128];
                 snprintf(handleText, sizeof(handleText), "\xe2\x9a\x91 %s \xe2\x96\xb8", LanguageManager::GetText("DRAWER_WAYPOINTS"));
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.15f, 0.20f, 0.90f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.32f, 0.45f, 0.98f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.15f, 0.25f, 0.38f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.92f, 1.0f, 1.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f * curScale);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.086f, 0.102f, 0.110f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.212f, 0.376f, 0.204f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.184f, 0.376f, 0.173f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.95f, 0.94f, 1.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f * curScale, 5.0f * curScale));
                 if (ImGui::Button(handleText)) {
                     MapRenderState::bigMapWaypointDrawerOpen = true;
                     LanguageManager::SaveConfig();
                 }
-                ImGui::PopStyleVar(2);
+                ImGui::PopStyleVar(3);
                 ImGui::PopStyleColor(4);
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", LanguageManager::GetText("DRAWER_TOGGLE_OPEN"));
@@ -7506,20 +7768,20 @@ namespace DX11Hook {
             return;
         }
 
-        // [展开状态] 渲染抽屉主面板
+        // [展开状态] 渲染抽屉主面板 (Lamium 风格统一直角暗绿主题)
         ImGui::SetNextWindowPos(ImVec2(drawerLeft, drawerTop));
         ImGui::SetNextWindowSize(ImVec2(drawerWidth, drawerHeight));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f * curScale);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * curScale, 10.0f * curScale));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.08f, 0.09f, 0.12f, 0.92f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.24f, 0.34f, 0.46f, 0.88f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.086f, 0.102f, 0.110f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.373f, 0.400f, 0.424f, 0.86f));
 
         if (ImGui::Begin("BigMapDrawerPanel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
             // 1. 顶部标题栏与操作按钮
             float availWidth = ImGui::GetContentRegionAvail().x;
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "\xe2\x9a\x91 %s", LanguageManager::GetText("DRAWER_WAYPOINTS"));
+            ImGui::TextColored(ImVec4(0.384f, 0.839f, 0.345f, 1.0f), "\xe2\x9a\x91 %s", LanguageManager::GetText("DRAWER_WAYPOINTS"));
 
             const char* manageText = LanguageManager::GetText("DRAWER_OPEN_MANAGER");
             float manageBtnW = ImGui::CalcTextSize(manageText).x + 14.0f * curScale;
@@ -7532,12 +7794,14 @@ namespace DX11Hook {
                 ImGui::SameLine();
             }
 
-            // 打开完整管理器按钮
-            PushOreButtonStyle(OreButtonKind::Default);
+            // 打开完整管理器按钮 (直接进入统一设置面板的路径点分页)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.227f, 0.455f, 0.212f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.184f, 0.376f, 0.173f, 1.00f));
             if (ImGui::Button(manageText, ImVec2(manageBtnW, 22.0f * curScale))) {
-                MapRenderState::showWaypointUI = true;
+                MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::Waypoints);
             }
-            PopOreButtonStyle();
+            ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s", LanguageManager::GetText("WP_MANAGER_TITLE"));
             }
@@ -10263,153 +10527,12 @@ namespace DX11Hook {
         ImGui::SameLine();
 
         if (ImGui::Button("\xe2\x9a\x99", ImVec2(btnWidth, btnWidth))) { // U+2699 (Gear)
-            ImGui::OpenPopup("SettingsPopup");
+            MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::All);
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", LanguageManager::GetText("SETTINGS_TOOLTIP"));
         }
         ImGui::PopStyleVar();
-        
-        ImGui::SetNextWindowSize(ImVec2(340.0f * curScale, 0));
-        if (ImGui::BeginPopup("SettingsPopup")) {
-            ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), LanguageManager::GetText("SIDEBAR_OPS"));
-            ImGui::Separator();
-            
-            ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "%s", LanguageManager::GetText("GLOBAL_UI_SCALE"));
-            float availWidth = ImGui::GetContentRegionAvail().x;
-            float btnSize = ImGui::GetFrameHeight();
-            float inputWidth = 48.0f * curScale;
-            float popupSpacing = ImGui::GetStyle().ItemSpacing.x;
-            float sliderWidth = availWidth - (btnSize * 3.0f) - inputWidth - (popupSpacing * 4.0f);
-            
-            bool tScaleChanged = false;
-            static float s_scaleInputVal = 1.0f;
-            static bool s_scaleInputActive = false;
-            
-            if (!s_scaleInputActive) {
-                s_scaleInputVal = MapRenderState::globalUIScale;
-            }
-            
-            ImGui::PushItemWidth(sliderWidth);
-            if (ImGui::SliderFloat("##UIScaleSlider", &MapRenderState::globalUIScale, 0.5f, 2.5f, "%.2f x")) {
-                tScaleChanged = true;
-                s_scaleInputVal = MapRenderState::globalUIScale;
-            }
-            ImGui::PopItemWidth();
-            
-            ImGui::SameLine();
-            if (ImGui::ArrowButton("##UIScaleSub", ImGuiDir_Left)) {
-                MapRenderState::globalUIScale = std::max(0.50f, MapRenderState::globalUIScale - 0.1f);
-                s_scaleInputVal = MapRenderState::globalUIScale;
-                tScaleChanged = true;
-            }
-            
-            ImGui::SameLine();
-            ImGui::PushItemWidth(inputWidth);
-            ImGui::InputFloat("##UIScaleInput", &s_scaleInputVal, 0.0f, 0.0f, "%.2f");
-            bool isInputActive = ImGui::IsItemActive();
-            bool isInputDeactivated = ImGui::IsItemDeactivated();
-            bool enterPressed = ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
-            if (isInputActive) {
-                s_scaleInputActive = true;
-            }
-            if ((s_scaleInputActive && (isInputDeactivated || !isInputActive)) || enterPressed) {
-                s_scaleInputActive = false;
-                float clampedVal = std::clamp(s_scaleInputVal, 0.50f, 2.50f);
-                if (std::abs(clampedVal - MapRenderState::globalUIScale) > 0.001f) {
-                    MapRenderState::globalUIScale = clampedVal;
-                    tScaleChanged = true;
-                }
-                s_scaleInputVal = MapRenderState::globalUIScale;
-            }
-            ImGui::PopItemWidth();
-            
-            ImGui::SameLine();
-            if (ImGui::ArrowButton("##UIScaleAdd", ImGuiDir_Right)) {
-                MapRenderState::globalUIScale = std::min(2.50f, MapRenderState::globalUIScale + 0.1f);
-                s_scaleInputVal = MapRenderState::globalUIScale;
-                tScaleChanged = true;
-            }
-
-            ImGui::SameLine();
-            float optimalScale = MapRenderState::GetOptimalUIScale(ImGui::GetIO().DisplaySize.y);
-            if (ImGui::Button("\u21BA##UIScaleReset", ImVec2(btnSize, btnSize))) {
-                MapRenderState::globalUIScale = optimalScale;
-                s_scaleInputVal = MapRenderState::globalUIScale;
-                tScaleChanged = true;
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s (%.2f x)", LanguageManager::GetText("RESET_OPTIMAL_SCALE"), optimalScale);
-            }
-            
-            if (tScaleChanged) {
-                if (MapRenderState::globalUIScale < 0.50f) MapRenderState::globalUIScale = 0.50f;
-                if (MapRenderState::globalUIScale > 2.50f) MapRenderState::globalUIScale = 2.50f;
-                LanguageManager::SaveConfig();
-            }
-            
-            ImGui::Spacing();
-            ImGui::Spacing();
-            
-            if (ImGui::Button(LanguageManager::GetText("BIGMAP_SETTINGS"), ImVec2(-1, 0))) {
-                MapRenderState::showBigMapSettings = true;
-                ImGui::CloseCurrentPopup();
-            }
-            if (ImGui::Button(LanguageManager::GetText("MINIMAP_SETTINGS"), ImVec2(-1, 0))) {
-                MapRenderState::showMiniMapSettings = true;
-                ImGui::CloseCurrentPopup();
-            }
-            // [Task 3] 快捷键设置入口按钮
-            if (ImGui::Button(LanguageManager::GetText("HOTKEY_SETTINGS"), ImVec2(-1, 0))) {
-                MapRenderState::showHotkeySettings = true;
-                MapRenderState::g_listeningHotkey = nullptr;
-                ImGui::CloseCurrentPopup();
-            }
-            // [洞穴地图] 洞穴设置入口按钮
-            if (ImGui::Button(LanguageManager::GetText("CAVE_SETTINGS"), ImVec2(-1, 0))) {
-                MapRenderState::showCaveSettings = true;
-                ImGui::CloseCurrentPopup();
-            }
-            // [无规则区块历史探测设置]
-            if (ImGui::Button(LanguageManager::GetText("ANARCHY_SETTINGS_TITLE"), ImVec2(-1, 0))) {
-                MapRenderState::showAnarchySettings = true;
-                ImGui::CloseCurrentPopup();
-            }
-            // [多世界/地图实例管理]
-            if (ImGui::Button(LanguageManager::GetText("MAP_SELECTION_TITLE"), ImVec2(-1, 0))) {
-                MapRenderState::showMapSelectionUI = true;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::Spacing();
-
-            std::string previewName = LanguageManager::g_currentLanguage;
-            for (const auto& p : LanguageManager::g_availableLanguages) {
-                if (p.first == LanguageManager::g_currentLanguage) {
-                    previewName = p.second;
-                    break;
-                }
-            }
-            
-            ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "%s", LanguageManager::GetText("LANG_SELECT"));
-            ImGui::PushItemWidth(-1);
-            if (ImGui::BeginCombo("##LangSelectCombo", previewName.c_str())) {
-                for (const auto& p : LanguageManager::g_availableLanguages) {
-                    bool isSelected = (LanguageManager::g_currentLanguage == p.first);
-                    if (ImGui::Selectable(p.second.c_str(), isSelected)) {
-                        LanguageManager::g_currentLanguage = p.first;
-                        LanguageManager::LoadLanguage(p.first);
-                        LanguageManager::SaveConfig();
-                    }
-                    if (isSelected) {
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            ImGui::PopItemWidth();
-            
-            ImGui::EndPopup();
-        }
         
             ImGui::EndChild();
             ImGui::PopStyleColor();
@@ -10644,7 +10767,9 @@ namespace DX11Hook {
                     MapRenderState::tpTargetZ = (float)bz + 0.5f;
                     MapRenderState::tpTargetDim = viewDim;
                     MapRenderState::triggerTeleport.store(true);
-                    MapRenderState::showBigMap = false;
+                    if (MapRenderState::closeBigMapAfterTeleport) {
+                        MapRenderState::showBigMap = false;
+                    }
                 }
                 ImGui::CloseCurrentPopup();
             }
@@ -10674,7 +10799,7 @@ namespace DX11Hook {
             }
 
             if (ImGui::Selectable(LanguageManager::GetText("BIGMAP_SETTINGS"))) {
-                MapRenderState::showBigMapSettings = true;
+                MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::BigMap);
             }
 
             // [无规则区块历史高亮管理与设置]
@@ -10690,7 +10815,7 @@ namespace DX11Hook {
             }
 
             if (ImGui::Selectable(LanguageManager::GetText("ANARCHY_SETTINGS_TITLE"))) {
-                MapRenderState::showAnarchySettings = true;
+                MapRenderState::OpenUnifiedSettings(MapRenderState::SettingsTab::Anarchy);
             }
 
             ImGui::EndPopup();
@@ -10771,7 +10896,9 @@ namespace DX11Hook {
                         MapRenderState::tpTargetZ = (float)targetWp.z + 0.5f;
                         MapRenderState::tpTargetDim = targetWp.dimId;
                         MapRenderState::triggerTeleport.store(true);
-                        MapRenderState::showBigMap = false;
+                        if (MapRenderState::closeBigMapAfterTeleport) {
+                            MapRenderState::showBigMap = false;
+                        }
                     }
                     ImGui::CloseCurrentPopup();
                 }
@@ -10870,7 +10997,9 @@ namespace DX11Hook {
                     MapRenderState::tpTargetZ = (float)targetDp.z + 0.5f;
                     MapRenderState::tpTargetDim = targetDp.dimensionId;
                     MapRenderState::triggerTeleport.store(true);
-                    MapRenderState::showBigMap = false;
+                    if (MapRenderState::closeBigMapAfterTeleport) {
+                        MapRenderState::showBigMap = false;
+                    }
                     ImGui::CloseCurrentPopup();
                 }
 
@@ -10986,7 +11115,9 @@ namespace DX11Hook {
                     MapRenderState::tpTargetDim = viewDim;
                     MapRenderState::triggerTeleport.store(true);
                 }
-                MapRenderState::showBigMap = false;
+                if (MapRenderState::closeBigMapAfterTeleport) {
+                    MapRenderState::showBigMap = false;
+                }
                 ImGui::CloseCurrentPopup();
             }
 
@@ -11804,21 +11935,64 @@ namespace DX11Hook {
     // ==========================================
     // 路径点 ImGui 管理控制台 (添加搜索、排序、置顶、文件夹、手动排序、重命名与传送)
     // ==========================================
-    inline void RenderImGuiWaypointUI() {
-        float curScale = MapRenderState::globalUIScale;
-        if (curScale < 0.1f) curScale = 1.0f;
-
-        ImGui::SetNextWindowSize(ImVec2(840.0f * curScale, 520.0f * curScale), ImGuiCond_FirstUseEver); 
-        ImGui::SetNextWindowSizeConstraints(ImVec2(720.0f * curScale, 360.0f * curScale), ImVec2(1920.0f * curScale, 1080.0f * curScale));
-        ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x / 2 - 420.0f * curScale, ImGui::GetIO().DisplaySize.y / 2 - 260.0f * curScale), ImGuiCond_FirstUseEver);
-        
-        // 记录管理器面板当前帧的开启状态
+    inline void RenderImGuiWaypointUI(bool embedded = false) {
+        float curScale = std::clamp(MapRenderState::globalUIScale, 0.5f, 2.5f);
         bool isFirstOpen = !s_wasWaypointUIActive;
         s_wasWaypointUIActive = true;
         bool lastShowWPUI = MapRenderState::showWaypointUI;
-        
-        ImGuiWindowFlags winFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
-        if (ImGui::Begin(LanguageManager::GetText("WP_MANAGER_TITLE"), &MapRenderState::showWaypointUI, winFlags)) {
+        bool windowOpen = true;
+
+        if (!embedded) {
+            ImGuiIO& wpIo = ImGui::GetIO();
+            float wpDispW = wpIo.DisplaySize.x;
+            float wpDispH = wpIo.DisplaySize.y;
+
+            // 半透明暗化背景层（与统一设置面板一致）
+            ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(wpDispW, wpDispH), IM_COL32(0, 0, 0, 110));
+
+            float wpInitW = std::clamp(wpDispW * 0.90f, 760.0f * curScale, 1200.0f * curScale);
+            float wpInitH = std::clamp(wpDispH * 0.84f, 440.0f * curScale, 760.0f * curScale);
+            ImGui::SetNextWindowSize(ImVec2(wpInitW, wpInitH), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(720.0f * curScale, 360.0f * curScale), ImVec2(wpDispW * 0.98f, wpDispH * 0.96f));
+            ImGui::SetNextWindowPos(ImVec2((wpDispW - wpInitW) * 0.5f, (wpDispH - wpInitH) * 0.5f), ImGuiCond_FirstUseEver);
+
+            // 应用 Lamium 风格统一直角暗绿配色
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg,        ImVec4(0.086f, 0.102f, 0.110f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_TitleBg,         ImVec4(0.110f, 0.125f, 0.133f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_TitleBgActive,   ImVec4(0.110f, 0.125f, 0.133f, 0.98f));
+            ImGui::PushStyleColor(ImGuiCol_Border,          ImVec4(0.373f, 0.400f, 0.424f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg,         ImVec4(0.047f, 0.059f, 0.067f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,  ImVec4(0.110f, 0.133f, 0.141f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgActive,   ImVec4(0.133f, 0.180f, 0.149f, 0.98f));
+            ImGui::PushStyleColor(ImGuiCol_Button,          ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,   ImVec4(0.227f, 0.259f, 0.275f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,    ImVec4(0.133f, 0.204f, 0.149f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_CheckMark,       ImVec4(0.345f, 0.769f, 0.322f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_SliderGrab,      ImVec4(0.345f, 0.769f, 0.322f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,ImVec4(0.400f, 0.831f, 0.337f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_Header,          ImVec4(0.227f, 0.455f, 0.212f, 0.62f));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered,   ImVec4(0.212f, 0.376f, 0.204f, 0.45f));
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive,    ImVec4(0.267f, 0.580f, 0.259f, 0.70f));
+            ImGui::PushStyleColor(ImGuiCol_Separator,       ImVec4(0.227f, 0.251f, 0.267f, 0.85f));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarBg,     ImVec4(0.055f, 0.063f, 0.071f, 0.72f));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab,   ImVec4(0.322f, 0.361f, 0.337f, 0.80f));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.267f, 0.580f, 0.259f, 0.70f));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive,  ImVec4(0.345f, 0.769f, 0.322f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_PopupBg,         ImVec4(0.078f, 0.094f, 0.102f, 0.97f));
+
+            ImGuiWindowFlags winFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+            windowOpen = ImGui::Begin(LanguageManager::GetText("WP_MANAGER_TITLE"), &MapRenderState::showWaypointUI, winFlags);
+        }
+
+        if (windowOpen) {
             
             static bool showAddPopup = false;
             static bool showNewFolderPopup = false;
@@ -11838,11 +12012,15 @@ namespace DX11Hook {
             ImGui::PopItemWidth();
             
             ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.227f, 0.455f, 0.212f, 0.88f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.282f, 0.565f, 0.263f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.184f, 0.376f, 0.173f, 1.00f));
             if (ImGui::Button(LanguageManager::GetText("NEW_WP_BUTTON"), ImVec2(140.0f * curScale, 0))) {
                 NativeIME::Close();
                 MapRenderState::addWaypointFromBigMap = false;
                 showAddPopup = true;
             }
+            ImGui::PopStyleColor(3);
 
             // 顶栏第二排：维度标签筛选与排序选择
             {
@@ -11866,10 +12044,14 @@ namespace DX11Hook {
                 for (int i = 0; i < 4; ++i) {
                     if (i > 0) ImGui::SameLine();
                     bool active = (s_wpTab == tabValues[i]);
-                    ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(0.25f, 0.55f, 0.9f, 1.0f) : ImVec4(0.25f, 0.32f, 0.38f, 1.0f));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.45f, 0.52f, 1.0f));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.28f, 0.34f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(0.227f, 0.455f, 0.212f, 0.88f) : ImVec4(0.157f, 0.173f, 0.188f, 0.90f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? ImVec4(0.282f, 0.565f, 0.263f, 0.96f) : ImVec4(0.227f, 0.259f, 0.275f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.184f, 0.376f, 0.173f, 1.00f));
                     if (ImGui::Button(tabLabels[i], ImVec2(105.0f * curScale, 0))) s_wpTab = tabValues[i];
+                    if (active) {
+                        ImDrawList* tdl = ImGui::GetWindowDrawList();
+                        tdl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(102, 212, 86, 235), 0.0f, 0, 1.2f);
+                    }
                     ImGui::PopStyleColor(3);
                 }
 
@@ -12024,11 +12206,16 @@ namespace DX11Hook {
                 }
 
                 ImGui::SameLine();
-                PushOreButtonStyle(MapRenderState::show3DWaypoints ? OreButtonKind::Primary : OreButtonKind::Default);
+                ImGui::PushStyleColor(ImGuiCol_Button,        MapRenderState::show3DWaypoints ? ImVec4(0.227f, 0.455f, 0.212f, 0.88f) : ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, MapRenderState::show3DWaypoints ? ImVec4(0.282f, 0.565f, 0.263f, 0.96f) : ImVec4(0.227f, 0.259f, 0.275f, 0.96f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.184f, 0.376f, 0.173f, 1.00f));
                 if (ImGui::Button(LanguageManager::GetText("GUI_3D_WAYPOINTS"))) {
                     show3DSettingsPopup = true;
                 }
-                PopOreButtonStyle();
+                if (MapRenderState::show3DWaypoints) {
+                    ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(102, 212, 86, 235), 0.0f, 0, 1.2f);
+                }
+                ImGui::PopStyleColor(3);
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", LanguageManager::GetText("GUI_3D_WAYPOINTS_DESC"));
                 }
@@ -12179,9 +12366,9 @@ namespace DX11Hook {
                 const char* enableBtnLabel = hasSelected
                     ? LanguageManager::GetText("WP_ENABLE_SELECTED")
                     : LanguageManager::GetText("WP_ENABLE_ALL");
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.45f, 0.72f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.28f, 0.55f, 0.85f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.15f, 0.38f, 0.62f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.227f, 0.455f, 0.212f, 0.86f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.282f, 0.565f, 0.263f, 0.96f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.184f, 0.376f, 0.173f, 1.00f));
                 if (ImGui::Button(enableBtnLabel)) {
                     if (hasSelected) {
                         WaypointManager::SetWaypointsEnabled(true, selectedIds);
@@ -12283,6 +12470,18 @@ namespace DX11Hook {
 
                 ImGui::PushID(wp.id.c_str());
                 float rowBaseY = ImGui::GetCursorPosY();
+                // Lamium 风格行悬停高亮底色与绿色边框
+                {
+                    ImDrawList* rdl = ImGui::GetWindowDrawList();
+                    ImVec2 rMin = ImGui::GetCursorScreenPos();
+                    ImVec2 rMax(rMin.x + ImGui::GetContentRegionAvail().x, rMin.y + 28.0f * curScale);
+                    ImVec2 mp = ImGui::GetIO().MousePos;
+                    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                        mp.x >= rMin.x && mp.x <= rMax.x && mp.y >= rMin.y && mp.y <= rMax.y) {
+                        rdl->AddRectFilled(ImVec2(rMin.x, rMin.y - 2.0f * curScale), ImVec2(rMax.x, rMax.y), IM_COL32(54, 96, 52, 95));
+                        rdl->AddRect(ImVec2(rMin.x, rMin.y - 2.0f * curScale), ImVec2(rMax.x, rMax.y), IM_COL32(102, 212, 86, 220), 0.0f, 0, 1.2f);
+                    }
+                }
 
                 // 多选复选框
                 bool isSelected = selectedIds.count(wp.id) > 0;
@@ -12413,16 +12612,24 @@ namespace DX11Hook {
                     tempWidth = ImGui::CalcTextSize(tempBuf).x + 8.0f * curScale;
                 }
 
-                // 动态计算名称区域可用最大像素宽度
+                // 动态计算名称区域可用最大像素宽度；当单行放不下名称+标签+坐标时自动切换为两行布局，防止高缩放下文字重叠
                 float nameStartX = ImGui::GetCursorPosX();
-                float totalAvailForName = (coordStartX - 10.0f * curScale) - nameStartX - folderWidth - dimWidth - tempWidth;
-                if (totalAvailForName < 50.0f * curScale) totalAvailForName = 50.0f * curScale;
+                float minNameW = 48.0f * curScale;
+                float requiredSingleLineW = minNameW + folderWidth + dimWidth + tempWidth + coordTextWidth + 24.0f * curScale;
+                bool useTwoLineLayout = (nameStartX + requiredSingleLineW > buttonsStartX);
+
+                float maxLeftRightX = useTwoLineLayout ? (buttonsStartX - 10.0f * curScale) : (coordStartX - 10.0f * curScale);
+                float totalAvailForName = maxLeftRightX - nameStartX - folderWidth - dimWidth - tempWidth;
+                if (totalAvailForName < 24.0f * curScale) totalAvailForName = 24.0f * curScale;
 
                 bool isNameTruncated = false;
                 std::string displayName = TruncateTextToWidth(wp.name, totalAvailForName, isNameTruncated);
 
                 // 名称展示（禁用状态浅灰半透明虚化，置顶项目微金高亮，超长截断并悬停显示完整名称）
                 ImGui::SetCursorPosY(rowBaseY + 4.0f * curScale);
+                ImFont* wpNameFont = PickFontForText(wp.name.c_str());
+                bool pushedWpNameFont = (wpNameFont != nullptr && wpNameFont != ImGui::GetFont());
+                if (pushedWpNameFont) ImGui::PushFont(wpNameFont, 0.0f);
                 if (!wp.enabled) {
                     ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.60f, 0.70f), "%s", displayName.c_str());
                 } else if (wp.pinned) {
@@ -12432,6 +12639,7 @@ namespace DX11Hook {
                 } else {
                     ImGui::Text("%s", displayName.c_str());
                 }
+                if (pushedWpNameFont) ImGui::PopFont();
                 if (isNameTruncated && ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", wp.name.c_str());
                 }
@@ -12468,60 +12676,49 @@ namespace DX11Hook {
                     ImGui::TextColored(dimCol, "%s", dimBuf);
                 }
 
-                // 坐标与距离展示（右对齐排在操作按钮左侧，单调递增绝不后退覆盖）
-                if (coordStartX > ImGui::GetCursorPosX()) {
-                    ImGui::SameLine(coordStartX);
-                } else {
-                    ImGui::SameLine(0.0f, 8.0f * curScale);
-                }
-                ImGui::SetCursorPosY(rowBaseY + 4.0f * curScale);
-                ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "%s", coordBuf);
+                // 记录上一项真实右边界（TextColored 会换行重置 GetCursorPosX）
+                float afterBadgesX = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
 
-                // “显示”开关：眼睛图标按钮（开启=蓝底睁眼，关闭=灰底闭眼+红斜杠），
-                // 悬停显示详细说明；右侧操作按钮区统一对齐行基线
+                // 单行模式下在按钮左侧绘制坐标与距离；若空间仍不足则回退到不重叠位置并截断
+                if (!useTwoLineLayout) {
+                    float drawCoordX = std::max(coordStartX, afterBadgesX + 10.0f * curScale);
+                    ImGui::SameLine(drawCoordX);
+                    ImGui::SetCursorPosY(rowBaseY + 4.0f * curScale);
+                    ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "%s", coordBuf);
+                }
+
+                // “显示”开关：Lamium 风格方形滑动开关（绿轨=显示，灰轨=隐藏）
                 ImGui::SameLine(buttonsStartX);
-                ImGui::SetCursorPosY(rowBaseY);
+                ImGui::SetCursorPosY(rowBaseY + 3.0f * curScale);
                 {
                     const bool visOn = wp.enabled;
-                    if (visOn) {
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.45f, 0.72f, 1.0f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.58f, 0.86f, 1.0f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.15f, 0.38f, 0.62f, 1.0f));
-                    } else {
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.23f, 0.23f, 0.26f, 1.0f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.33f, 0.33f, 0.37f, 1.0f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.18f, 0.21f, 1.0f));
-                    }
-                    if (ImGui::Button("##WPVisToggle", ImVec2(30.0f * curScale, 0))) {
+                    const float tW = 30.0f * curScale;
+                    const float tH = 16.0f * curScale;
+                    ImVec2 tPos = ImGui::GetCursorScreenPos();
+                    ImDrawList* btnDraw = ImGui::GetWindowDrawList();
+                    if (ImGui::InvisibleButton("##WPVisToggle", ImVec2(tW, tH))) {
                         toToggleEnabled = wp.id;
                     }
-                    // 在按钮上绘制眼睛图标（不依赖字体字形，用 DrawList 直接绘制）
-                    {
-                        ImDrawList* btnDraw = ImGui::GetWindowDrawList();
-                        ImVec2 eyeCtr;
-                        eyeCtr.x = (ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f;
-                        eyeCtr.y = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f;
-                        ImU32 eyeCol = visOn ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 150, 150, 255);
-                        btnDraw->AddEllipse(eyeCtr, ImVec2(10.0f * curScale, 6.4f * curScale), eyeCol, 0.0f, 20, 1.6f * curScale);
-                        btnDraw->AddCircleFilled(eyeCtr, 3.2f * curScale, eyeCol, 20);
-                        if (!visOn) {
-                            // 隐藏状态：红色斜杠划过眼睛
-                            btnDraw->AddLine(ImVec2(eyeCtr.x - 8.5f * curScale, eyeCtr.y + 8.5f * curScale),
-                                             ImVec2(eyeCtr.x + 8.5f * curScale, eyeCtr.y - 8.5f * curScale),
-                                             IM_COL32(235, 95, 95, 255), 2.0f * curScale);
-                        }
-                    }
-                    if (ImGui::IsItemHovered()) {
+                    bool tHov = ImGui::IsItemHovered();
+                    ImU32 trackCol = visOn ? IM_COL32(68, 168, 64, 255) : IM_COL32(68, 72, 76, 255);
+                    ImU32 bdrCol = tHov ? IM_COL32(102, 212, 86, 240) : IM_COL32(36, 40, 42, 240);
+                    btnDraw->AddRectFilled(tPos, ImVec2(tPos.x + tW, tPos.y + tH), trackCol);
+                    btnDraw->AddRect(tPos, ImVec2(tPos.x + tW, tPos.y + tH), bdrCol, 0.0f, 0, 1.0f);
+                    float thumbW = std::floor(tW * 0.48f);
+                    float tx = visOn ? (tPos.x + tW - thumbW - 1.0f) : (tPos.x + 1.0f);
+                    btnDraw->AddRectFilled(ImVec2(tx, tPos.y + 1.0f), ImVec2(tx + thumbW, tPos.y + tH - 1.0f),
+                                           visOn ? IM_COL32(242, 252, 242, 255) : IM_COL32(218, 222, 226, 255));
+                    if (tHov) {
                         ImGui::SetTooltip("%s", LanguageManager::GetText("WP_VIS_TOGGLE_TIP"));
                     }
-                    ImGui::PopStyleColor(3);
                 }
+                ImGui::SetCursorPosY(rowBaseY);
 
                 ImGui::SameLine(winWidth - 255.0f * curScale);
-                // [新增] 在全屏大地图上定位到该路径点（⚑ 小按钮，悬停显示本地化提示）
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.45f, 0.35f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.60f, 0.45f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.38f, 0.28f, 1.0f));
+                // 在全屏大地图上定位到该路径点（⚑ 小按钮）
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.165f, 0.195f, 0.180f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.227f, 0.455f, 0.212f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.184f, 0.376f, 0.173f, 1.00f));
                 if (ImGui::Button("\u2691##WPLocate", ImVec2(30.0f * curScale, 0))) {
                     triggerLocate = true;
                     locateX = wp.x;
@@ -12535,10 +12732,10 @@ namespace DX11Hook {
                 ImGui::PopStyleColor(3);
 
                 ImGui::SameLine(winWidth - 220.0f * curScale);
-                // [新增] 在聊天框一键分享路径点（➤ 小按钮，自动复制剪贴板并发送聊天）
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.42f, 0.62f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.40f, 0.55f, 0.78f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.35f, 0.52f, 1.0f));
+                // 在聊天框一键分享路径点（➤ 小按钮）
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.165f, 0.185f, 0.205f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.235f, 0.365f, 0.485f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.180f, 0.280f, 0.380f, 1.00f));
                 if (ImGui::Button("\xe2\x9e\xa4##WPShare", ImVec2(30.0f * curScale, 0))) {
                     ShareWaypointInChat(wp);
                 }
@@ -12548,9 +12745,9 @@ namespace DX11Hook {
                 ImGui::PopStyleColor(3);
 
                 ImGui::SameLine(winWidth - 185.0f * curScale);
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.6f, 0.2f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.9f, 0.7f, 0.3f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.7f, 0.5f, 0.1f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.190f, 0.180f, 0.155f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.560f, 0.420f, 0.140f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.450f, 0.330f, 0.100f, 1.00f));
                 if (ImGui::Button(LanguageManager::GetText("EDIT_WP"), ImVec2(55.0f * curScale, 0))) {
                     uiEditId = wp.id;
                     uiTriggerEdit = true;
@@ -12558,9 +12755,9 @@ namespace DX11Hook {
                 ImGui::PopStyleColor(3);
 
                 ImGui::SameLine(winWidth - 125.0f * curScale);
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.8f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.9f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.7f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.155f, 0.195f, 0.210f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.190f, 0.460f, 0.540f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.140f, 0.360f, 0.430f, 1.00f));
                 if (ImGui::Button(LanguageManager::GetText("WP_LIST_TELEPORT"), ImVec2(45.0f * curScale, 0))) {
                     std::string activeMap = MultiworldManager::GetActiveMapId();
                     std::string targetMap = WaypointManager::GetCurrentMapId();
@@ -12578,14 +12775,19 @@ namespace DX11Hook {
                 ImGui::PopStyleColor(3);
 
                 ImGui::SameLine(winWidth - 75.0f * curScale);
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.2f, 0.2f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.9f, 0.3f, 0.3f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.7f, 0.1f, 0.1f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.210f, 0.150f, 0.150f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.620f, 0.210f, 0.200f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.490f, 0.150f, 0.140f, 1.00f));
                 if (ImGui::Button(LanguageManager::GetText("WP_LIST_DELETE"), ImVec2(45.0f * curScale, 0))) {
                     toDelete = wp.id;
                 }
                 ImGui::PopStyleColor(3);
-                
+
+                if (useTwoLineLayout) {
+                    ImGui::SetCursorPosX(nameStartX);
+                    ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "%s", coordBuf);
+                }
+
                 ImGui::PopID();
                 ImGui::Separator();
             }
@@ -12615,6 +12817,7 @@ namespace DX11Hook {
             }
             
             if (triggerTp) {
+                if (embedded) MapRenderState::CloseUnifiedSettings();
                 MapRenderState::showWaypointUI = false;
                 MapRenderState::showBigMap = false;
             }
@@ -12623,6 +12826,7 @@ namespace DX11Hook {
             // 偏移公式与种子地图 CenterSeedMapOnMarker 一致：offset = -(目标世界坐标 - 玩家平滑坐标) * zoom
             if (triggerLocate) {
                 HopCameraTo(locateDim, (float)locateX + 0.5f, (float)locateZ + 0.5f, g_smoothPX, g_smoothPZ, locateIsCave);
+                if (embedded) MapRenderState::CloseUnifiedSettings();
                 MapRenderState::showWaypointUI = false;
             }
             
@@ -13258,29 +13462,51 @@ namespace DX11Hook {
                 }
             }
             // 状态跳变检测：点击右上角 [X] 关闭整个管理器面板时的联动销毁
-            if (lastShowWPUI && !MapRenderState::showWaypointUI) {
+            if (!embedded && lastShowWPUI && !MapRenderState::showWaypointUI) {
                 NativeIME::Close();
                 s_wasWaypointUIActive = false;
             }
         }
-        ImGui::End();
+        if (!embedded) {
+            ImGui::End();
+            ImGui::PopStyleColor(22);
+            ImGui::PopStyleVar(8);
+        }
     }
 
     // ==========================================
-    // [死亡记录] 死亡点管理控制台
+    // [死亡记录] 死亡点管理控制台 (支持独立窗口与嵌入统一设置面板)
     // ==========================================
-    inline void RenderImGuiDeathPointUI() {
-        float curScale = MapRenderState::globalUIScale;
-        if (curScale < 0.1f) curScale = 1.0f;
+    inline void RenderImGuiDeathPointUI(bool embedded = false) {
+        float curScale = std::clamp(MapRenderState::globalUIScale, 0.5f, 2.5f);
 
-        ImGui::SetNextWindowSize(ImVec2(760.0f * curScale, 520.0f * curScale), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(680.0f * curScale, 300.0f * curScale), ImVec2(1920.0f * curScale, 1080.0f * curScale));
-        ImVec2 center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
-        ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+        if (!embedded) {
+            ImGuiIO& dpIo = ImGui::GetIO();
+            ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), dpIo.DisplaySize, IM_COL32(0, 0, 0, 110));
+            ImGui::SetNextWindowSize(ImVec2(760.0f * curScale, 520.0f * curScale), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(680.0f * curScale, 300.0f * curScale), ImVec2(1920.0f * curScale, 1080.0f * curScale));
+            ImVec2 center = ImVec2(dpIo.DisplaySize.x * 0.5f, dpIo.DisplaySize.y * 0.5f);
+            ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
 
-        if (!ImGui::Begin(LanguageManager::GetText("DEATH_POINTS_TITLE"), &MapRenderState::showDeathPointUI, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::End();
-            return;
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg,        ImVec4(0.086f, 0.102f, 0.110f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_TitleBg,         ImVec4(0.110f, 0.125f, 0.133f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_TitleBgActive,   ImVec4(0.110f, 0.125f, 0.133f, 0.98f));
+            ImGui::PushStyleColor(ImGuiCol_Border,          ImVec4(0.373f, 0.400f, 0.424f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_Button,          ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,   ImVec4(0.227f, 0.259f, 0.275f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,    ImVec4(0.133f, 0.204f, 0.149f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_Separator,       ImVec4(0.227f, 0.251f, 0.267f, 0.85f));
+
+            if (!ImGui::Begin(LanguageManager::GetText("DEATH_POINTS_TITLE"), &MapRenderState::showDeathPointUI, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::End();
+                ImGui::PopStyleColor(8);
+                ImGui::PopStyleVar(4);
+                return;
+            }
         }
 
         std::vector<DeathPoint> points;
@@ -13292,9 +13518,13 @@ namespace DX11Hook {
         if (points.empty()) {
             ImGui::Dummy(ImVec2(1.0f, 120.0f * curScale));
             float textWidth = ImGui::CalcTextSize(LanguageManager::GetText("DEATH_POINTS_EMPTY")).x;
-            ImGui::SetCursorPosX((ImGui::GetWindowWidth() - textWidth) * 0.5f);
-            ImGui::TextUnformatted(LanguageManager::GetText("DEATH_POINTS_EMPTY"));
-            ImGui::End();
+            ImGui::SetCursorPosX((ImGui::GetContentRegionAvail().x - textWidth) * 0.5f);
+            ImGui::TextDisabled("%s", LanguageManager::GetText("DEATH_POINTS_EMPTY"));
+            if (!embedded) {
+                ImGui::End();
+                ImGui::PopStyleColor(8);
+                ImGui::PopStyleVar(4);
+            }
             return;
         }
 
@@ -13432,16 +13662,22 @@ namespace DX11Hook {
         ImGui::EndChild();
 
         if (triggerTeleport) {
+            if (embedded) MapRenderState::CloseUnifiedSettings();
             MapRenderState::showDeathPointUI = false;
             MapRenderState::showBigMap = false;
         }
 
         if (triggerLocate) {
             HopCameraTo(locateDim, (float)locateX + 0.5f, (float)locateZ + 0.5f, g_smoothPX, g_smoothPZ, locateIsCave);
+            if (embedded) MapRenderState::CloseUnifiedSettings();
             MapRenderState::showDeathPointUI = false;
         }
 
-        ImGui::End();
+        if (!embedded) {
+            ImGui::End();
+            ImGui::PopStyleColor(8);
+            ImGui::PopStyleVar(4);
+        }
     }
 
     // ==========================================
@@ -14148,23 +14384,41 @@ namespace DX11Hook {
         }
     }
 
-    inline void RenderMapSelectionModal() {
-        if (!MapRenderState::showMapSelectionUI) return;
-        float curScale = MapRenderState::globalUIScale;
-        if (curScale < 0.1f) curScale = 1.0f;
+    inline void RenderMapSelectionModal(bool embedded = false) {
+        if (!embedded && !MapRenderState::showMapSelectionUI) return;
+        float curScale = std::clamp(MapRenderState::globalUIScale, 0.5f, 2.5f);
+        bool windowOpen = true;
 
-        ImGuiIO& io = ImGui::GetIO();
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(800.0f * curScale, 480.0f * curScale), ImVec2(1600.0f * curScale, 1200.0f * curScale));
-        ImGui::SetNextWindowSize(ImVec2(820.0f * curScale, 520.0f * curScale), ImGuiCond_FirstUseEver);
+        if (!embedded) {
+            ImGuiIO& io = ImGui::GetIO();
+            ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 110));
+            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(800.0f * curScale, 480.0f * curScale), ImVec2(1600.0f * curScale, 1200.0f * curScale));
+            ImGui::SetNextWindowSize(ImVec2(820.0f * curScale, 520.0f * curScale), ImGuiCond_FirstUseEver);
 
-        ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
-        if (ImGui::Begin(LanguageManager::GetText("MAP_SELECTION_TITLE"), &MapRenderState::showMapSelectionUI, flags)) {
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg,        ImVec4(0.086f, 0.102f, 0.110f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_TitleBg,         ImVec4(0.110f, 0.125f, 0.133f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_TitleBgActive,   ImVec4(0.110f, 0.125f, 0.133f, 0.98f));
+            ImGui::PushStyleColor(ImGuiCol_Border,          ImVec4(0.373f, 0.400f, 0.424f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_Button,          ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,   ImVec4(0.227f, 0.259f, 0.275f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,    ImVec4(0.133f, 0.204f, 0.149f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_Separator,       ImVec4(0.227f, 0.251f, 0.267f, 0.85f));
+
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+            windowOpen = ImGui::Begin(LanguageManager::GetText("MAP_SELECTION_TITLE"), &MapRenderState::showMapSelectionUI, flags);
+        }
+
+        if (windowOpen) {
+            if (!embedded && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
                 MapRenderState::showMapSelectionUI = false;
             }
             // 顶部：选择模式切换
-            ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "%s", LanguageManager::GetText("MAP_SELECTION_MODE"));
+            ImGui::TextColored(ImVec4(0.384f, 0.839f, 0.345f, 1.0f), "%s", LanguageManager::GetText("MAP_SELECTION_MODE"));
             ImGui::SameLine();
 
             int curMode = (int)MultiworldManager::GetSelectionMode();
@@ -14364,15 +14618,20 @@ namespace DX11Hook {
                 ImGui::EndTable();
             }
 
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
+            if (!embedded) {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
 
-            if (ImGui::Button(LanguageManager::GetText("CLOSE"), ImVec2(100.0f * curScale, 28.0f * curScale))) {
-                MapRenderState::showMapSelectionUI = false;
+                if (ImGui::Button(LanguageManager::GetText("CLOSE"), ImVec2(100.0f * curScale, 28.0f * curScale))) {
+                    MapRenderState::showMapSelectionUI = false;
+                }
             }
-
+        }
+        if (!embedded) {
             ImGui::End();
+            ImGui::PopStyleColor(8);
+            ImGui::PopStyleVar(4);
         }
     }
 
@@ -14847,6 +15106,8 @@ namespace DX11Hook {
         return false;
     }
 
+    #include "UnifiedSettingsUI.h"
+
     inline void RenderImGui(IDXGISwapChain* pSwapChain) {
         struct RenderingGuard {
             std::atomic<bool>& flag;
@@ -14998,6 +15259,13 @@ namespace DX11Hook {
 
             auto renderImGuiFrame = [&](ID3D11RenderTargetView* rtv) {
                 ImGuiIO& io = ImGui::GetIO();
+                // 字体模式 / 强制 Unicode / 语言动态热切换 (在 NewFrame 之前重建字库与 DX11 字体纹理)
+                if (g_appliedUiFontMode != std::clamp(MapRenderState::uiFontMode, 0, 1) ||
+                    g_appliedForceUnicodeFont != MapRenderState::forceUnicodeFont ||
+                    g_appliedUiLang != LanguageManager::g_currentLanguage) {
+                    InitImGuiFonts(io);
+                    ImGui_ImplDX11_InvalidateDeviceObjects();
+                }
                 if (MapRenderState::globalUIScale < 0.50f) {
                     MapRenderState::globalUIScale = (MapRenderState::globalUIScale <= 0.0f) ? MapRenderState::GetOptimalUIScale(io.DisplaySize.y) : 0.50f;
                 }
@@ -15241,20 +15509,8 @@ namespace DX11Hook {
                 // 无条件调用，内含状态检测，处理还原逻辑
                 RenderMiniMapPosSettings();
 
-                // [小地图设置] 面板 (在大地图内渲染)
-                RenderMiniMapSettings();
-
-                // [全屏大地图设置] 面板 (在大地图内渲染)
-                RenderBigMapSettings();
-
-                // [Task 3] 快捷键设置面板 (内含状态检测)
-                RenderHotkeySettingsWindow();
-
-                // [洞穴地图] 洞穴设置面板 (内含状态检测)
-                RenderCaveSettings();
-
-                // [无规则区块历史探测设置]
-                AnarchyManager::RenderSettingsPanel();
+                // [统一设置面板] Lamium 风格双栏设置面板 (替代原有分散的小地图/大地图/快捷键/洞穴/无规则设置窗口)
+                UnifiedSettingsUI::RenderUnifiedSettingsPanel();
 
                 // [PNG导出] World Map PNG Export 全屏界面
                 RenderExportPNGScreen();
@@ -15275,6 +15531,26 @@ namespace DX11Hook {
 
                 InputIMEHelper::OnFrame();
 
+                // 全局 UI 按键点击音效检测：覆盖所有按钮、开关、复选框、下拉项、侧边栏与可点击行
+                if (ImGuiContext* g = ImGui::GetCurrentContext()) {
+                    static ImGuiID s_prevActiveId = 0;
+                    static double s_lastClickSoundTime = -10.0;
+                    ImGuiID curActive = g->ActiveId;
+                    bool isWindowMove = (g->MovingWindow != nullptr) ||
+                                        (curActive != 0 && g->ActiveIdSource == ImGuiInputSource_Mouse &&
+                                         g->ActiveIdWindow != nullptr && curActive == g->ActiveIdWindow->MoveId);
+                    if (curActive != 0 && curActive != s_prevActiveId && !isWindowMove &&
+                        !g_suppressClickSoundThisFrame &&
+                        io.MouseClicked[ImGuiMouseButton_Left]) {
+                        double now = ImGui::GetTime();
+                        if (now - s_lastClickSoundTime > 0.04) {
+                            PlayVanillaClickSound();
+                            s_lastClickSoundTime = now;
+                        }
+                    }
+                    g_suppressClickSoundThisFrame = false;
+                    s_prevActiveId = curActive;
+                }
 
                 ImGui::Render();
                 ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

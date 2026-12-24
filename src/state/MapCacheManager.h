@@ -150,6 +150,8 @@ namespace MapCacheManager {
     void UpdateFromScan(int targetDim, int centerX, int centerZ, mce::Color scanColors[MAP_DATA_SIZE][MAP_DATA_SIZE], float scanHeights[MAP_DATA_SIZE][MAP_DATA_SIZE], bool isCave = false, uint8_t (*scanLights)[MAP_DATA_SIZE] = nullptr, const std::vector<uint64_t>* completedChunks = nullptr);
     bool IsChunkLocked(int chunkX, int chunkZ, bool isCave);
     void UnlockChunksNearBlock(int worldX, int worldZ);
+    // [解除全部已加载区域区块锁] 切换花草/染色玻璃/色彩模式/群系过渡/高度图等影响采样结果的设置时调用
+    void UnlockAllLoadedChunks();
     bool FetchRegionTextureData(uint64_t hash, uint8_t* outBuffer, bool forceCopy = false);
 
     // [四叉树多级金字塔] 检查并烘焙降采样分支纹理 (Level 1 = 2x2 区域, Level 2 = 4x4 区域)

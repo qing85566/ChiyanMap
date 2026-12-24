@@ -553,6 +553,9 @@ namespace InputIMEHelper {
         }
     }
 
+    // 可选回调：在英文像素字体模式下，若文本框内容包含中文等非 ASCII 字符，则切换至 gnu-unifont-16px-square.ttf
+    inline ImFont* (*g_pickFontForText)(const char*) = nullptr;
+
     inline bool InputTextWithIME(const char* label, char* buf, size_t bufSize, const char* hint = nullptr, ImGuiInputTextFlags flags = 0) {
         bool enterPressed = false;
         if (s_enterPressed.load() && (s_enterTargetBuf == buf || s_enterTargetBuf == nullptr)) {
@@ -597,10 +600,18 @@ namespace InputIMEHelper {
             valChanged = ImGui::InputText(label, s_dummyActiveBuf, sizeof(s_dummyActiveBuf), effectiveFlags);
             ImGui::PopStyleColor(2);
         } else {
+            ImFont* overrideFont = (g_pickFontForText && buf && buf[0] != '\0') ? g_pickFontForText(buf) : nullptr;
+            bool pushedFont = (overrideFont != nullptr && overrideFont != ImGui::GetFont());
+            if (pushedFont) {
+                ImGui::PushFont(overrideFont, 0.0f);
+            }
             if (hint && hint[0] != '\0') {
                 valChanged = ImGui::InputTextWithHint(label, hint, buf, bufSize, flags);
             } else {
                 valChanged = ImGui::InputText(label, buf, bufSize, flags);
+            }
+            if (pushedFont) {
+                ImGui::PopFont();
             }
         }
 

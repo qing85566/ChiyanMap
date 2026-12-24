@@ -1451,6 +1451,7 @@ namespace LanguageManager {
                 MapRenderState::bigMapWaypointDrawerOpen = j.value("bigMapWaypointDrawerOpen", false);
                 MapRenderState::bigMapCloseDrawerAfterHop = j.value("bigMapCloseDrawerAfterHop", false);
                 MapRenderState::bigMapFollowPlayer = j.value("bigMapFollowPlayer", true);
+                MapRenderState::closeBigMapAfterTeleport = j.value("closeBigMapAfterTeleport", true);
                 MapRenderState::infoShowCoords = j.value("infoShowCoords", true);
                 MapRenderState::infoShowNetherCoords = j.value("infoShowNetherCoords", false);
                 MapRenderState::infoShowFacing = j.value("infoShowFacing", false);
@@ -1494,6 +1495,10 @@ namespace LanguageManager {
                 MapRenderState::mapLighting = j.value("mapLighting", true);
                 MapRenderState::displayStainedGlass = j.value("displayStainedGlass", true);
                 MapRenderState::loadFlowers = j.value("loadFlowers", true);
+                MapRenderState::showKelpOnMap = j.value("showKelpOnMap", true);
+                MapRenderState::uiFontMode = std::clamp(j.value("uiFontMode", 0), 0, 1);
+                MapRenderState::forceUnicodeFont = j.value("forceUnicodeFont", false);
+                MapRenderState::uiClickSound = j.value("uiClickSound", true);
                 MapRenderState::biomeBlending = j.value("biomeBlending", true);
                 MapRenderState::openingAnimation = j.value("openingAnimation", true);
                 MapRenderState::g_loadNewChunks = j.value("loadNewChunks", true);
@@ -1795,6 +1800,7 @@ namespace LanguageManager {
         j["bigMapWaypointDrawerOpen"] = MapRenderState::bigMapWaypointDrawerOpen;
         j["bigMapCloseDrawerAfterHop"] = MapRenderState::bigMapCloseDrawerAfterHop;
         j["bigMapFollowPlayer"] = MapRenderState::bigMapFollowPlayer;
+        j["closeBigMapAfterTeleport"] = MapRenderState::closeBigMapAfterTeleport;
         j["infoShowCoords"] = MapRenderState::infoShowCoords;
         j["infoShowNetherCoords"] = MapRenderState::infoShowNetherCoords;
         j["infoShowFacing"] = MapRenderState::infoShowFacing;
@@ -1838,6 +1844,10 @@ namespace LanguageManager {
         j["mapLighting"] = MapRenderState::mapLighting;
         j["displayStainedGlass"] = MapRenderState::displayStainedGlass;
         j["loadFlowers"] = MapRenderState::loadFlowers;
+        j["showKelpOnMap"] = MapRenderState::showKelpOnMap;
+        j["uiFontMode"] = MapRenderState::uiFontMode;
+        j["forceUnicodeFont"] = MapRenderState::forceUnicodeFont;
+        j["uiClickSound"] = MapRenderState::uiClickSound;
         j["biomeBlending"] = MapRenderState::biomeBlending;
         j["openingAnimation"] = MapRenderState::openingAnimation;
         j["loadNewChunks"] = MapRenderState::g_loadNewChunks;

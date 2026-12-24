@@ -1465,6 +1465,21 @@ inline bool IsCaveWaterBlock(Block const& block) {
     return material == ChiyanMapMaterialType::Water || material == ChiyanMapMaterialType::Bubble;
 }
 
+// [水下常驻植物判定] 海带、海草、气泡柱在基岩版中始终浸没于水体中，
+// 扫描水层深度时必须计入 waterDepth，避免海带柱下方露出浅水透明度而发灰
+inline bool IsAlwaysWaterloggedPlantName(std::string const& rawName) noexcept {
+    if (rawName.empty()) return false;
+    std::string lower;
+    lower.reserve(rawName.size());
+    for (char c : rawName) {
+        lower.push_back((c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c);
+    }
+    if (lower.find("dried_kelp") != std::string::npos) return false;
+    return lower.find("kelp") != std::string::npos ||
+           lower.find("seagrass") != std::string::npos ||
+           lower.find("bubble_column") != std::string::npos;
+}
+
 inline constexpr float kWaterOverlayAlpha = 0.65f;
 inline constexpr mce::Color kDefaultWaterTint(0.18f, 0.38f, 0.85f, 1.0f);
 
@@ -4740,6 +4755,7 @@ LL_TYPE_INSTANCE_HOOK(
                                 OverlayLayer overlays[8];
                                 int overlayCount = 0;
                                 int waterDepth = 0;
+                                bool addedUnderwaterPlantOverlay = false;
                                 std::string lastOverlayName = "";
 
                                 // 1. 检查 topY 位置的上层附着方块 (雪片、花朵、草丛、地毯、玻璃板等)
@@ -4787,6 +4803,25 @@ LL_TYPE_INSTANCE_HOOK(
                                         IsInvisibleOrTechnicalOverlay(blockName) ||
                                         (!MapRenderState::loadFlowers && BlockColorMap::IsFlowerBlock(blockName)) ||
                                         (!MapRenderState::displayStainedGlass && BlockColorMap::IsGlassOrStainedGlassBlock(blockName))) {
+                                        floorY--;
+                                    } else if (IsAlwaysWaterloggedPlantName(blockName)) {
+                                        if (MapRenderState::showKelpOnMap && MapRenderState::blockColorMode == 0 && !addedUnderwaterPlantOverlay && overlayCount < 8) {
+                                            std::string lowerPlant;
+                                            lowerPlant.reserve(blockName.size());
+                                            for (char c : blockName) {
+                                                lowerPlant.push_back((c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c);
+                                            }
+                                            if (lowerPlant.find("kelp") != std::string::npos) {
+                                                float kAlpha = std::clamp(0.45f - (float)waterDepth * 0.004f, 0.34f, 0.45f);
+                                                overlays[overlayCount++] = { mce::Color(0.24f, 0.62f, 0.24f, kAlpha) };
+                                                addedUnderwaterPlantOverlay = true;
+                                            } else if (lowerPlant.find("seagrass") != std::string::npos) {
+                                                float sAlpha = std::clamp(0.36f - (float)waterDepth * 0.004f, 0.24f, 0.36f);
+                                                overlays[overlayCount++] = { mce::Color(0.20f, 0.56f, 0.20f, sAlpha) };
+                                                addedUnderwaterPlantOverlay = true;
+                                            }
+                                        }
+                                        waterDepth++;
                                         floorY--;
                                     } else if (currentBlockPtr && IsCaveWaterBlock(*currentBlockPtr)) {
                                         waterDepth++;

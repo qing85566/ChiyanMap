@@ -2613,7 +2613,8 @@ void GetBiomeTints(const std::string& biomeName, mce::Color& grass, mce::Color& 
     else if (lower.find("swamp") != std::string::npos) {
         grass   = mce::Color(0.28f, 0.30f, 0.13f, 1.0f);
         foliage = mce::Color(0.24f, 0.26f, 0.11f, 1.0f);
-        water   = mce::Color(0.15f, 0.25f, 0.22f, 1.0f);
+        // 基岩版沼泽水色 (#617B64)，修正原本 (0.15, 0.25, 0.22) 过暗导致浅水下泥土发黑的问题
+        water   = mce::Color(0.38f, 0.48f, 0.39f, 1.0f);
     }
     else if (lower.find("mushroom") != std::string::npos) {
         grass   = mce::Color(0.33f, 0.79f, 0.25f, 1.0f);

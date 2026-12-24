@@ -25,6 +25,7 @@ namespace MapRenderState {
     inline bool bigMapShowHoverBox = true; // 全屏大地图鼠标悬停区块选框显示开关 (持久化)
     inline bool bigMapHideUI = false;      // 大地图全套界面隐藏状态 (按 F1 切换)
     inline bool bigMapFollowPlayer = true; // [锁定跟随玩家] 大地图锁定跟随玩家视角 (持久化，默认开)
+    inline bool closeBigMapAfterTeleport = true; // [传送后关闭大地图] 在全屏大地图选点传送后是否自动关闭大地图 (持久化，默认开)
 
     // [P1] 内嵌折叠路径点抽屉与镜头对齐状态 (持久化)
     inline bool bigMapWaypointDrawerOpen = false;  // 大地图路径点抽屉是否展开 (持久化)
@@ -185,6 +186,7 @@ namespace MapRenderState {
 
     inline void CenterCameraOnViewDimension(float smoothPX, float smoothPZ) {
         bigMapFollowPlayer = true;
+        closeBigMapAfterTeleport = true;
         int viewDim = GetEffectiveViewDimensionId();
         if (viewDim == currentDimensionId) {
             bigMapOffsetX = 0.0f;
@@ -524,13 +526,62 @@ namespace MapRenderState {
 
     inline bool showAnarchySettings = false; // 是否显示无规则/区块探测设置窗口
 
+    // [统一设置面板] Lamium 风格双栏设置面板状态与分类枚举
+    enum class SettingsTab : int {
+        All = 0,
+        BigMap = 1,
+        MiniMap = 2,
+        Cave = 3,
+        SpecialGrids = 4,
+        Anarchy = 5,
+        General = 6,
+        Hotkeys = 7,
+        Waypoints = 8,
+        DeathPoints = 9,
+        Multiworld = 10
+    };
+    inline bool showUnifiedSettings = false;
+    inline int settingsActiveTab = (int)SettingsTab::All;
+    inline bool settingsFocusSearchRequested = false;
+    inline bool settingsReturnOnClose = false;
+    inline int settingsReturnTab = (int)SettingsTab::All;
+
+    inline void OpenUnifiedSettings(SettingsTab tab = SettingsTab::All) {
+        showUnifiedSettings = true;
+        settingsActiveTab = (int)tab;
+        settingsReturnOnClose = false;
+        showBigMapSettings = false;
+        showMiniMapSettings = false;
+        showHotkeySettings = false;
+        showCaveSettings = false;
+        showAnarchySettings = false;
+        g_listeningHotkey = nullptr;
+    }
+
+    inline void CloseUnifiedSettings() {
+        showUnifiedSettings = false;
+        showBigMapSettings = false;
+        showMiniMapSettings = false;
+        showHotkeySettings = false;
+        showCaveSettings = false;
+        showAnarchySettings = false;
+        g_listeningHotkey = nullptr;
+    }
+
+    inline void ReturnToSettingsIfNeeded() {
+        if (settingsReturnOnClose) {
+            settingsReturnOnClose = false;
+            OpenUnifiedSettings((SettingsTab)settingsReturnTab);
+        }
+    }
+
     // [统一拦截枢纽] 判断是否有任何全屏 UI 处于活动状态
     inline bool IsUIActive() {
         int tp = teleportState.load();
         bool isTeleportUIActive = (tp == (int)TeleportState::Loading || 
                                    tp == (int)TeleportState::Validating || 
                                    tp == (int)TeleportState::Failed);
-        return showBigMap || showWaypointUI || showDeathPointUI || showMiniMapPosSettings || showMiniMapSettings || showBigMapSettings || showHotkeySettings || showCaveSettings || showAnarchySettings ||
+        return showBigMap || showWaypointUI || showDeathPointUI || showMiniMapPosSettings || showMiniMapSettings || showBigMapSettings || showHotkeySettings || showCaveSettings || showAnarchySettings || showUnifiedSettings ||
                showExportPNGScreen || showSeedMap || showMapSelectionUI || showNewMapModal || showRenameMapModal || showConnectMapModal || showTeleportNotConnectedWarning || isTeleportUIActive;
     }
 
@@ -592,6 +643,11 @@ namespace MapRenderState {
     inline bool isSquareMap = false; // 是否为方形小地图
     inline bool rotateMiniMap = false; // 小地图跟随视角旋转
     inline float globalUIScale = 1.0f; // 全局整体 UI 缩放比例 (默认 1.0x，支持 0.5x~2.5x 调节)
+    // 0 = Minecraft 像素字体 (默认，自动读取 mods/ChiyanMap/fonts/，缺失时回退系统字体)
+    // 1 = 系统默认字体 (Segoe UI / 微软雅黑)
+    inline int uiFontMode = 0;
+    inline bool forceUnicodeFont = false; // 强制英文等 ASCII 字符也使用 gnu-unifont-16px-square.ttf (强制 Unicode)
+    inline bool uiClickSound = true; // 点击 UI 控件时播放原版“嗒”声音效 (快捷键不播放)
     inline float& uiTextScale = globalUIScale; // 向后兼容旧字段别名引用
 
     // [UI 自适应缩放] 根据屏幕/窗口纵向分辨率计算推荐的最佳 UI 缩放比例
@@ -708,6 +764,7 @@ namespace MapRenderState {
     inline bool mapLighting = true;            // 地图光照渲染 (记录并动态应用方块光照与昼夜明暗)
     inline bool displayStainedGlass = true;    // 显示染色玻璃与半透明覆盖层 (Overlay)
     inline bool loadFlowers = true;            // 加载花朵 (渲染地表花朵色彩)
+    inline bool showKelpOnMap = true;          // 在地图上显示海带 (水下海带/海草青绿色叠加显示)
     inline bool biomeBlending = true;          // 生物群系颜色平滑混合
     inline bool openingAnimation = true;       // 打开全屏大地图平滑缩放过渡动画
     inline std::chrono::steady_clock::time_point g_bigMapOpenTime = std::chrono::steady_clock::now();
@@ -1058,6 +1115,7 @@ namespace MapRenderState {
         bigMapZoom = 3.0f;
         bigMapHideUI = false;
         bigMapFollowPlayer = true;
+        closeBigMapAfterTeleport = true;
         bigMapShowHoverBox = true;
         bigMapShowEntities = false;
         bigMapEntityScale = 1.0f;
@@ -1082,6 +1140,7 @@ namespace MapRenderState {
         mapLighting = true;
         displayStainedGlass = true;
         loadFlowers = true;
+        showKelpOnMap = true;
         biomeBlending = true;
         openingAnimation = true;
         g_loadNewChunks = true;
@@ -1099,6 +1158,8 @@ namespace MapRenderState {
         ResetMiniMapSettingsToDefaults();
         ResetBigMapSettingsToDefaults();
         globalUIScale = GetOptimalUIScale();
+        forceUnicodeFont = false;
+        uiClickSound = true;
         bigMapWaypointDrawerOpen = false;
         bigMapCloseDrawerAfterHop = false;
         g_hotkeys = HotkeyBindings::Defaults();
