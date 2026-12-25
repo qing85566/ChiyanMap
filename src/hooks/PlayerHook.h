@@ -44,6 +44,7 @@ using ChiyanMapMaterialType = ::SharedTypes::v1_26_20::MaterialType;
 #include "state/DrawingManager.h"
 #include "state/SpecialGridManager.h"
 #include "state/DatabaseManager.h"
+#include "worldsave/WorldSaveScanner.h"
 #include "render/BlockColorMap.h"
 #include <mc/deps/renderer/Camera.h>
 #include <mc/world/level/BlockPos.h>
@@ -3905,6 +3906,16 @@ LL_TYPE_INSTANCE_HOOK(
                     SeedMapManager::NotifyWorldChanged(finalWorldId, seedCapture.seed, seedCapture.rawBits, dimId);
                     SpecialGridManager::SwitchWorld(finalWorldId);
                     DatabaseManager::SwitchWorld(finalWorldId);
+
+                    // 若当前世界/维度在进入前没有任何地图缓存数据，且存在本地存档，则自动根据存档数据渲染地图
+                    static std::unordered_set<std::string> s_autoScannedWorldDims;
+                    std::string autoScanKey = finalWorldId + "#" + std::to_string(dimId);
+                    if (!MapCacheManager::HasAnyRegionData() &&
+                        !MapRenderState::g_isShuttingDown.load() &&
+                        WorldSaveScanner::HasLocalSave() &&
+                        s_autoScannedWorldDims.insert(autoScanKey).second) {
+                        WorldSaveScanner::StartScan();
+                    }
 
                     MapRenderState::clearGPUCache.store(true);
 

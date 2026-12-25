@@ -191,6 +191,7 @@ namespace MapCacheManager {
 
     // [多级缓存架构统计与跨进程文件锁状态]
     size_t GetLoadedRegionCount();
+    bool HasAnyRegionData();
     bool IsCacheLockedByAnotherProcess();
 
     // [新增] 跨界热重载引擎

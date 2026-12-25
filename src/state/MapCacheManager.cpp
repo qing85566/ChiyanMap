@@ -1960,6 +1960,11 @@ namespace MapCacheManager {
         return count;
     }
 
+    bool HasAnyRegionData() {
+        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        return !s_existingRegionFiles.empty();
+    }
+
     bool IsCacheLockedByAnotherProcess() {
         return s_cacheLockedByAnotherProcess.load();
     }

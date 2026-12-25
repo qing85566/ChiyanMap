@@ -12,13 +12,9 @@ namespace WorldSaveScanner {
         std::string statusMessage;
     };
 
-    inline Progress GetProgress() {
-        return Progress{};
-    }
-
-    inline void StartScan() {
-    }
-
-    inline void CancelScan() {
-    }
+    Progress GetProgress();
+    bool HasLocalSave();
+    void StartScan();
+    void CancelScan();
+    void Shutdown();
 }

@@ -11,6 +11,7 @@
 #include "state/DatabaseManager.h"
 #include "state/DrawingManager.h"
 #include "state/MultiworldManager.h"
+#include "worldsave/WorldSaveScanner.h"
 #include "input/NativeHotkeys.h"
 #include "input/KeyBindingViewer.h"
 #include "ll/api/mod/RegisterHelper.h"
@@ -320,6 +321,7 @@ bool ChiyanMap::disable() {
     // (4) 停止并 join 全部后台线程（种子 worker / 缓存写 worker / 磁盘 IO / PNG 导出）。
     //     线程入口代码位于本 DLL，绝不能在 DLL 卸载或 CRT 静态析构后继续运行。
     SeedMapManager::Shutdown();
+    WorldSaveScanner::Shutdown();
     shutdownCacheWriteThread();
     MapCacheManager::Shutdown();
     TraceShutdown("disable: background threads joined");
