@@ -45,6 +45,7 @@ enum class HotkeyAction : uint8_t {
     ToggleBigMapUI,
     ToggleFollowPlayer,
     Toggle3DWaypoints,
+    ToggleLightOverlay,
     Count
 };
 
@@ -84,7 +85,8 @@ inline constexpr std::array<NativeHotkeySpec, kHotkeyActionCount> kNativeHotkeyS
     { HotkeyAction::ToggleSimulationDistance,"toggleSimulationDistance",&MapRenderState::HotkeyBindings::toggleSimulationDistance },
     { HotkeyAction::ToggleBigMapUI,          "toggleBigMapUI",          &MapRenderState::HotkeyBindings::toggleBigMapUI },
     { HotkeyAction::ToggleFollowPlayer,      "toggleFollowPlayer",      &MapRenderState::HotkeyBindings::toggleFollowPlayer },
-    { HotkeyAction::Toggle3DWaypoints,       "toggle3DWaypoints",       &MapRenderState::HotkeyBindings::toggle3DWaypoints }
+    { HotkeyAction::Toggle3DWaypoints,       "toggle3DWaypoints",       &MapRenderState::HotkeyBindings::toggle3DWaypoints },
+    { HotkeyAction::ToggleLightOverlay,      "toggleLightOverlay",      &MapRenderState::HotkeyBindings::toggleLightOverlay }
 }};
 
 inline MapRenderState::Hotkey& GetMutableHotkey(HotkeyAction action) {

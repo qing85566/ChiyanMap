@@ -115,6 +115,7 @@ inline void RenderNativeBeaconsImpl(::BaseActorRenderContext& renderContext, boo
         entries.reserve(WaypointManager::g_waypoints.size() + 2);
         for (const auto& wp : WaypointManager::g_waypoints) {
             if (!wp.enabled) continue;
+            if (!wp.showBeaconBeam) continue;
             if (MapRenderState::onlyShowCurrentWaypointSet && !curSet.empty() && wp.set != curSet) continue;
             bool isCrossDim = false;
             if (wp.dimId == currentDim) {

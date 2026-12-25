@@ -1305,8 +1305,19 @@ inline void LogTeleport(const std::string& message) {
 // 等价于聊天栏输入指令，服务器端执行，避免客户端回弹
 // ==========================================
 inline void SendServerCommand(Player& player, std::string const& cmd) {
+    std::string finalCmd = cmd;
+    // 统一拦截默认 /tp @s x y z，套用自定义传送命令模板与 Y 偏移（跳过 Phase 0 探测用的 Y=320）
+    if (finalCmd.rfind("/tp @s ", 0) == 0) {
+        float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+        if (sscanf_s(finalCmd.c_str() + 7, "%f %f %f", &tx, &ty, &tz) == 3) {
+            bool isProbeHigh = (ty >= 319.5f);
+            if (!isProbeHigh) {
+                finalCmd = MapRenderState::FormatTeleportCommand(tx, ty, tz);
+            }
+        }
+    }
     auto origin = std::make_unique<PlayerCommandOrigin>(player.getLevel(), player.getOrCreateUniqueID());
-    CommandContext ctx(cmd, std::move(origin), (int)CurrentCmdVersion::Latest);
+    CommandContext ctx(finalCmd, std::move(origin), (int)CurrentCmdVersion::Latest);
     CommandRequestPacketPayload payload(ctx, false);
     CommandRequestPacket packet(std::move(payload));
     packet.sendToServer();
@@ -4711,6 +4722,7 @@ LL_TYPE_INSTANCE_HOOK(
                                     (currentBlockPtr && currentBlockPtr->isAir()) ||
                                     IsInvisibleOrTechnicalOverlay(blockName) ||
                                     (!MapRenderState::loadFlowers && BlockColorMap::IsFlowerBlock(blockName)) ||
+                                    (!MapRenderState::displayRedstone && BlockColorMap::IsRedstoneBlock(blockName)) ||
                                     (!MapRenderState::displayStainedGlass && BlockColorMap::IsGlassOrStainedGlassBlock(blockName)))) {
                                     topY--;
                                     try {
@@ -4780,6 +4792,7 @@ LL_TYPE_INSTANCE_HOOK(
                                         if (blockAbove.isAir() ||
                                             IsInvisibleOrTechnicalOverlay(aboveName) ||
                                             (!MapRenderState::loadFlowers && BlockColorMap::IsFlowerBlock(aboveName)) ||
+                                            (!MapRenderState::displayRedstone && BlockColorMap::IsRedstoneBlock(aboveName)) ||
                                             (!MapRenderState::displayStainedGlass && BlockColorMap::IsGlassOrStainedGlassBlock(aboveName))) {
                                             // 忽略隐形方块或已关闭显示的花朵/染色玻璃
                                         } else {
@@ -4788,7 +4801,7 @@ LL_TYPE_INSTANCE_HOOK(
 
                                             mce::Color aboveOvCol;
                                             float aboveOvAlpha = 0.0f;
-                                            if (BlockColorMap::GetTranslucentOverlayColor(aboveName, aboveOvCol, aboveOvAlpha)) {
+                                            if (MapRenderState::blockTransparency && BlockColorMap::GetTranslucentOverlayColor(aboveName, aboveOvCol, aboveOvAlpha)) {
                                                 aboveOvCol.a = aboveOvAlpha;
                                                 overlays[overlayCount++] = { aboveOvCol };
                                                 lastOverlayName = aboveName;
@@ -4813,6 +4826,7 @@ LL_TYPE_INSTANCE_HOOK(
                                     if ((currentBlockPtr && currentBlockPtr->isAir()) ||
                                         IsInvisibleOrTechnicalOverlay(blockName) ||
                                         (!MapRenderState::loadFlowers && BlockColorMap::IsFlowerBlock(blockName)) ||
+                                        (!MapRenderState::displayRedstone && BlockColorMap::IsRedstoneBlock(blockName)) ||
                                         (!MapRenderState::displayStainedGlass && BlockColorMap::IsGlassOrStainedGlassBlock(blockName))) {
                                         floorY--;
                                     } else if (IsAlwaysWaterloggedPlantName(blockName)) {
@@ -4837,7 +4851,7 @@ LL_TYPE_INSTANCE_HOOK(
                                     } else if (currentBlockPtr && IsCaveWaterBlock(*currentBlockPtr)) {
                                         waterDepth++;
                                         floorY--;
-                                    } else if (BlockColorMap::GetTranslucentOverlayColor(blockName, ovCol, ovAlpha)) {
+                                    } else if (MapRenderState::blockTransparency && BlockColorMap::GetTranslucentOverlayColor(blockName, ovCol, ovAlpha)) {
                                         ovCol.a = ovAlpha;
                                         if (blockName != lastOverlayName && overlayCount < 8) {
                                             overlays[overlayCount++] = { ovCol };

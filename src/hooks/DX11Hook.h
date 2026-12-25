@@ -57,6 +57,8 @@
 #include "state/DatabaseManager.h"
 #include "hooks/InputIMEHelper.h"
 #include "input/NativeHotkeys.h"
+#include <mc/client/gui/GuiData.h>
+#include <mc/client/gui/GuiMessage.h>
 
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -1257,6 +1259,15 @@ namespace DX11Hook {
                 MapRenderState::showSlimeChunks = !MapRenderState::showSlimeChunks;
                 LanguageManager::SaveConfig();
                 break;
+            case HotkeyAction::ToggleLightOverlay: // 切换光照叠加层
+                MapRenderState::lightOverlayEnabled = !MapRenderState::lightOverlayEnabled;
+                g_mapDataUpdated.store(true);
+                MapCacheManager::MarkAllLoadedRegionsDirty();
+                MapRenderState::TriggerMinimapToast(
+                    LanguageManager::GetText(MapRenderState::lightOverlayEnabled ? "TOAST_LIGHT_OVERLAY_ON" : "TOAST_LIGHT_OVERLAY_OFF")
+                );
+                LanguageManager::SaveConfig();
+                break;
             case HotkeyAction::SwitchWaypointSet: // 循环切换路径点集合
                 WaypointManager::CycleNextWaypointSet();
                 LanguageManager::SaveConfig();
@@ -1499,7 +1510,8 @@ namespace DX11Hook {
 
             // [快捷键重绑捕获] 当用户在快捷键设置面板点击某个按键后，捕获单键或多键组合
             // 只要处于监听状态，无条件优先捕获键盘输入，必须在 IsUIActive() 吞噬逻辑之前执行
-            if ((uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN) && MapRenderState::g_listeningHotkey != nullptr && MapRenderState::showHotkeySettings) {
+            if ((uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN) && MapRenderState::g_listeningHotkey != nullptr &&
+                (MapRenderState::showHotkeySettings || MapRenderState::showUnifiedSettings)) {
                 if (wParam == VK_ESCAPE) {
                     // Esc 取消重绑
                     MapRenderState::g_listeningHotkey = nullptr;
@@ -1544,7 +1556,8 @@ namespace DX11Hook {
             }
             // 监听状态下吸收修饰键松开消息，更新修饰键状态并防止误穿透
             // 若用户未按下其他按键而直接松开修饰键，则视为将该修饰键独立绑定为目标快捷键
-            if ((uMsg == WM_KEYUP || uMsg == WM_SYSKEYUP) && MapRenderState::g_listeningHotkey != nullptr && MapRenderState::showHotkeySettings) {
+            if ((uMsg == WM_KEYUP || uMsg == WM_SYSKEYUP) && MapRenderState::g_listeningHotkey != nullptr &&
+                (MapRenderState::showHotkeySettings || MapRenderState::showUnifiedSettings)) {
                 if (wParam == VK_CONTROL || wParam == VK_LCONTROL || wParam == VK_RCONTROL) {
                     uint8_t remainingMods = MapRenderState::g_listeningModifiers & ~MapRenderState::Hotkey::HK_MOD_CTRL;
                     if (MapRenderState::g_listeningHotkey != nullptr) {
@@ -1675,6 +1688,7 @@ namespace DX11Hook {
                 tryMatch(HotkeyAction::MinimapZoomIn);
                 tryMatch(HotkeyAction::MinimapZoomOut);
                 tryMatch(HotkeyAction::ToggleSlimeChunks);
+                tryMatch(HotkeyAction::ToggleLightOverlay);
                 tryMatch(HotkeyAction::SwitchWaypointSet);
                 tryMatch(HotkeyAction::ToggleSeedMap);
                 tryMatch(HotkeyAction::ToggleHighways);
@@ -2109,6 +2123,7 @@ namespace DX11Hook {
                         float fg = std::clamp(col.g * shade, 0.0f, 1.0f);
                         float fb = std::clamp(col.b * shade, 0.0f, 1.0f);
                         MapRenderState::ApplyMapLightingPrecomputed(fr, fg, fb, localLights[x][z], isCave, curDim, enableLighting, skyBright);
+                        MapRenderState::ApplyLightOverlay(fr, fg, fb, localLights[x][z]);
 
                         bakedData[index]     = (uint8_t)(std::clamp(fr, 0.0f, 1.0f) * 255.0f);
                         bakedData[index + 1] = (uint8_t)(std::clamp(fg, 0.0f, 1.0f) * 255.0f);
@@ -2696,11 +2711,129 @@ namespace DX11Hook {
         }
     }
 
+    // ==================== 聊天消息坐标高亮与快捷添加路径点 ====================
+    inline void UpdateChatWaypointsAndRenderBar(float curScale) {
+        if (!g_clientInstance) return;
+        struct RecentChatWp {
+            std::string name;
+            int x = 0, y = 64, z = 0;
+            int dimId = -1;
+        };
+        static std::vector<RecentChatWp> s_recentChatWps;
+        static size_t s_lastMsgCount = 0;
+        static std::string s_lastMsgTail;
+        static bool s_chatBarDismissed = false;
+
+        try {
+            auto guiDataPtr = g_clientInstance->getGuiData();
+            GuiData* guiData = guiDataPtr.get();
+            if (!guiData) return;
+
+            auto& msgs = guiData->mGuiMessages.get();
+            size_t count = msgs.size();
+            std::string tail = (count > 0) ? msgs.back().mFullString.get() : "";
+
+            if (count != s_lastMsgCount || tail != s_lastMsgTail) {
+                s_lastMsgCount = count;
+                s_lastMsgTail = tail;
+
+                size_t scanFrom = (count > 20) ? (count - 20) : 0;
+                bool foundNew = false;
+                for (size_t i = scanFrom; i < count; ++i) {
+                    auto& msg = msgs[i];
+                    std::string& fullStr = msg.mFullString.get();
+                    std::string& bodyStr = msg.mMessage.get();
+                    if (fullStr.find("\xC2\xA7" "b\xC2\xA7" "l") != std::string::npos) continue; // 已高亮标记
+
+                    WaypointManager::ParsedSharedWaypoint parsed;
+                    if (!WaypointManager::ParseSharedWaypoint(bodyStr.empty() ? fullStr : bodyStr, parsed)) {
+                        if (!WaypointManager::ParseSharedWaypoint(fullStr, parsed)) continue;
+                    }
+
+                    // 1. 原版聊天栏用亮青色加粗 (§b§l...§r) 高亮坐标片段
+                    auto highlightString = [&](std::string& target) {
+                        WaypointManager::ParsedSharedWaypoint p;
+                        if (WaypointManager::ParseSharedWaypoint(target, p) &&
+                            p.matchStart != std::string::npos &&
+                            p.matchEnd <= target.size() &&
+                            p.matchEnd > p.matchStart) {
+                            target.insert(p.matchEnd, "\xC2\xA7" "r");
+                            target.insert(p.matchStart, "\xC2\xA7" "b\xC2\xA7" "l");
+                        }
+                    };
+                    if (!bodyStr.empty() && bodyStr.find("\xC2\xA7" "b\xC2\xA7" "l") == std::string::npos) {
+                        highlightString(bodyStr);
+                    }
+                    if (!fullStr.empty() && fullStr.find("\xC2\xA7" "b\xC2\xA7" "l") == std::string::npos) {
+                        highlightString(fullStr);
+                    }
+
+                    // 2. 加入近期可点击列表（去重，最多保留 3 条）
+                    bool dup = false;
+                    for (const auto& r : s_recentChatWps) {
+                        if (r.x == parsed.x && r.y == parsed.y && r.z == parsed.z) { dup = true; break; }
+                    }
+                    if (!dup) {
+                        s_recentChatWps.insert(s_recentChatWps.begin(), RecentChatWp{ parsed.name, parsed.x, parsed.y, parsed.z, parsed.dimId });
+                        if (s_recentChatWps.size() > 3) s_recentChatWps.resize(3);
+                        foundNew = true;
+                    }
+                }
+                if (foundNew) {
+                    s_chatBarDismissed = false;
+                }
+                if (!msgs.empty()) s_lastMsgTail = msgs.back().mFullString.get();
+            }
+
+            // 仅在聊天界面打开且存在近期坐标时显示可点击快捷条
+            std::string screenName = g_clientInstance->getScreenName();
+            bool isChatOpen = (screenName.find("chat") != std::string::npos);
+            if (!isChatOpen || s_recentChatWps.empty() || s_chatBarDismissed || MapRenderState::IsUIActive()) {
+                return;
+            }
+
+            ImGuiIO& io = ImGui::GetIO();
+            ImGui::SetNextWindowPos(ImVec2(12.0f * curScale, io.DisplaySize.y - 72.0f * curScale), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+            ImGui::SetNextWindowBgAlpha(0.82f);
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize |
+                                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
+            if (ImGui::Begin("##ChatWaypointBar", nullptr, flags)) {
+                ImGui::TextColored(ImVec4(0.33f, 1.0f, 1.0f, 1.0f), "%s", LanguageManager::GetText("CHAT_WP_DETECTED"));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("X##CloseChatWpBar")) {
+                    s_chatBarDismissed = true;
+                }
+                for (size_t i = 0; i < s_recentChatWps.size(); ++i) {
+                    const auto& item = s_recentChatWps[i];
+                    char btnBuf[192];
+                    snprintf(btnBuf, sizeof(btnBuf), "%s  X:%d Y:%d Z:%d  [%s]##ChatWp%zu",
+                        item.name.c_str(), item.x, item.y, item.z,
+                        LanguageManager::GetText("CHAT_WP_ADD_BTN"), i);
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.36f, 0.42f, 0.90f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.52f, 0.60f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.08f, 0.28f, 0.34f, 1.0f));
+                    if (ImGui::Button(btnBuf)) {
+                        MapRenderState::addWaypointX = item.x;
+                        MapRenderState::addWaypointY = item.y;
+                        MapRenderState::addWaypointZ = item.z;
+                        MapRenderState::addWaypointDim = item.dimId;
+                        MapRenderState::addWaypointFromBigMap = false;
+                        MapRenderState::showWaypointUI = true;
+                        MapRenderState::triggerAddWaypoint = true;
+                    }
+                    ImGui::PopStyleColor(3);
+                }
+            }
+            ImGui::End();
+        } catch (...) {}
+    }
+
     inline void Render3DWaypoints(ImDrawList* drawList) {
         if (!MapRenderState::show3DWaypoints) return;
         if (!g_hasPlayer) return;
         if (MapRenderState::showBigMap) return;
         if (IsClientScreenBusy()) return;
+        if (IsMinecraftNativeScreenOpen()) return;
 
         ImGuiIO& io = ImGui::GetIO();
         float screenW = io.DisplaySize.x;
@@ -2773,8 +2906,9 @@ namespace DX11Hook {
 
         if (entries.empty()) return;
 
-        // 计算投影与近距隐藏 / 最大距离淡出
+        // 计算投影与近距隐藏 / 最小与最大距离淡出
         int maxDist = MapRenderState::waypoint3DMaxDistance;
+        int minDist = MapRenderState::waypoint3DMinDistance;
         for (auto& entry : entries) {
             // 当玩家已位于路径点附近时（开启原版信标光柱时除外），隐藏其 3D 悬浮名称标签、距离与屏幕边缘方位指示
             if (!MapRenderState::useNativeBeaconBeams) {
@@ -2789,6 +2923,10 @@ namespace DX11Hook {
             // 从地面起第二格的中心高度为 +1.5f (第一格为 [0, 1]，第二格为 [1, 2])
             entry.proj = ProjectWorldToScreen(entry.worldPos + glm::vec3(0.0f, 1.5f, 0.0f), cam, screenW, screenH, edgePad);
             float d = entry.proj.distance3D;
+            if (minDist > 0 && d < (float)minDist) {
+                entry.alpha = 0.0f;
+                continue;
+            }
             if (maxDist > 0 && d > (float)maxDist) {
                 entry.alpha = 0.0f;
                 continue;
@@ -2814,7 +2952,7 @@ namespace DX11Hook {
     }
 
     inline ImU32 GetPlayerArrowColor(float alpha = 1.0f) {
-        int a = (int)(255.0f * alpha);
+        int a = (int)(255.0f * std::clamp(alpha, 0.0f, 1.0f));
         switch (MapRenderState::playerArrowColor) {
             case 1: return IM_COL32(245, 245, 245, a); // White
             case 2: return IM_COL32(50, 220, 60, a);   // Green
@@ -2825,6 +2963,48 @@ namespace DX11Hook {
             case 7: return IM_COL32(40, 235, 225, a);  // Cyan
             case 0:
             default: return IM_COL32(220, 20, 20, a);  // Red
+        }
+    }
+
+    template <typename RotateFn>
+    inline void DrawPlayerMarker(ImDrawList* drawList, float centerX, float centerY, RotateFn&& rotate) {
+        float aScale = MapRenderState::playerArrowScale;
+        float op = std::clamp(MapRenderState::playerArrowOpacity, 0.15f, 1.0f);
+        ImU32 mainCol = GetPlayerArrowColor(op);
+        ImU32 outlineCol = IM_COL32(0, 0, 0, (int)(255.0f * op));
+
+        switch (MapRenderState::mainEntityAs) {
+            case 1: { // 圆点 (Dot)
+                float outerR = 6.5f * aScale;
+                float innerR = 4.8f * aScale;
+                drawList->AddCircleFilled(ImVec2(centerX, centerY), outerR, outlineCol, 24);
+                drawList->AddCircleFilled(ImVec2(centerX, centerY), innerR, mainCol, 24);
+                break;
+            }
+            case 2: { // 十字准星 (Crosshair)
+                float arm = 8.0f * aScale;
+                float gap = 2.0f * aScale;
+                float outerThick = std::max(3.0f, 3.2f * aScale);
+                float innerThick = std::max(1.5f, 1.6f * aScale);
+                auto drawLine = [&](float x1, float y1, float x2, float y2) {
+                    ImVec2 p1 = rotate(x1, y1);
+                    ImVec2 p2 = rotate(x2, y2);
+                    drawList->AddLine(p1, p2, outlineCol, outerThick);
+                    drawList->AddLine(p1, p2, mainCol, innerThick);
+                };
+                drawLine(0.0f, -arm, 0.0f, -gap);
+                drawLine(0.0f, gap, 0.0f, arm);
+                drawLine(-arm, 0.0f, -gap, 0.0f);
+                drawLine(gap, 0.0f, arm, 0.0f);
+                drawList->AddCircleFilled(ImVec2(centerX, centerY), std::max(1.0f, 1.2f * aScale), mainCol, 12);
+                break;
+            }
+            case 0:
+            default: { // 箭头 (Arrow)
+                drawList->AddTriangleFilled(rotate(0, -10.0f * aScale), rotate(-7.0f * aScale, 10.0f * aScale), rotate(7.0f * aScale, 10.0f * aScale), outlineCol);
+                drawList->AddTriangleFilled(rotate(0, -8.0f * aScale), rotate(-5.0f * aScale, 8.0f * aScale), rotate(5.0f * aScale, 8.0f * aScale), mainCol);
+                break;
+            }
         }
     }
 
@@ -2942,7 +3122,7 @@ namespace DX11Hook {
         // 【原生界面避让系统】如果原生界面处于开启状态，如聊天栏、背包、暂停菜单等，
         // 此时主动隐藏小地图以避免阻碍视线。采用高效严密的状态判定，不再依赖系统光标检测。
         bool nativeScreenOpen = IsMinecraftNativeScreenOpen();
-        if (!MapRenderState::IsUIActive() && nativeScreenOpen) {
+        if (!MapRenderState::IsUIActive() && nativeScreenOpen && MapRenderState::hideMinimapUnderScreen) {
             return;
         }
 
@@ -2978,9 +3158,9 @@ namespace DX11Hook {
         float base_cx = std::floor(displayW - IM_MAP_MARGIN - IM_MAP_R);
         float base_cy = std::floor(IM_MAP_MARGIN + IM_MAP_R);
         
-        // 应用偏移量
-        float cx = base_cx + MapRenderState::miniMapOffsetX;
-        float cy = base_cy + MapRenderState::miniMapOffsetY;
+        // 应用偏移量 (放大时若开启居中则置于屏幕正中)
+        float cx = (isEnlarged && MapRenderState::centeredEnlarged) ? std::floor(displayW * 0.5f) : (base_cx + MapRenderState::miniMapOffsetX);
+        float cy = (isEnlarged && MapRenderState::centeredEnlarged) ? std::floor(displayH * 0.5f) : (base_cy + MapRenderState::miniMapOffsetY);
 
         // 【屏幕越界保护系统】计算边界并强行将地图锁死在屏幕内
         float min_cx = IM_MAP_MARGIN + IM_MAP_R;
@@ -3120,9 +3300,12 @@ namespace DX11Hook {
         float c_rot = std::cos(mapRotateRad);
         float s_rot = std::sin(mapRotateRad);
 
-        // 运行时夹取为安全区间 [10, 500]，支持最小变焦翻倍 (2x 广角视野) 与临时放大
-        float zoomMult = (isEnlarged ? 1.75f : 1.0f) * (MapRenderState::minimapDoubleMinZoom ? 2.0f : 1.0f);
-        float ZOOM_RADIUS = std::clamp(MapRenderState::miniMapZoomRadius * zoomMult, 10.0f, 500.0f);
+        // 运行时夹取为安全区间 [10, 500]，支持最小变焦翻倍 (2x 广角视野)、临时放大拉远与洞穴模式自动推近
+        float zoomMult = ((isEnlarged && MapRenderState::zoomedOutEnlarged) ? 1.75f : 1.0f) * (MapRenderState::minimapDoubleMinZoom ? 2.0f : 1.0f);
+        float caveZoomDiv = ((MapRenderState::g_caveModeActive || MapRenderState::currentDimensionId == 1) && MapRenderState::caveZoom > 1.0f)
+            ? std::clamp(MapRenderState::caveZoom, 1.0f, 3.0f)
+            : 1.0f;
+        float ZOOM_RADIUS = std::clamp((MapRenderState::miniMapZoomRadius * zoomMult) / caveZoomDiv, 10.0f, 500.0f);
         float uvR = ZOOM_RADIUS / (float)MAP_DATA_SIZE;
 
         float drawRadius = IM_MAP_R;
@@ -3168,20 +3351,23 @@ namespace DX11Hook {
         if (MapRenderState::isSquareMap) draw_list->PushClipRect(mapMin, mapMax, true);
         
         int vtxStart = draw_list->VtxBuffer.Size;
+        int mapAlphaByte = (int)std::clamp(MapRenderState::miniMapOpacity * 255.0f + 0.5f, 0.0f, 255.0f);
+        ImU32 mapBgCol = IM_COL32(20, 20, 20, mapAlphaByte);
+        ImU32 mapImgCol = IM_COL32(255, 255, 255, mapAlphaByte);
 
         if (MapRenderState::isSquareMap) {
             if (!MapRenderState::transparentMinimapBackground) {
-                draw_list->AddRectFilled(ImVec2(cx - drawRadius, cy - drawRadius), ImVec2(cx + drawRadius, cy + drawRadius), IM_COL32(20, 20, 20, 255));
+                draw_list->AddRectFilled(ImVec2(cx - drawRadius, cy - drawRadius), ImVec2(cx + drawRadius, cy + drawRadius), mapBgCol);
             }
             draw_list->AddCallback(PointSamplerCallback, nullptr);
-            draw_list->AddImage((void*)g_mapTextureView, drawMin, drawMax, uv0, uv1, IM_COL32_WHITE);
+            draw_list->AddImage((void*)g_mapTextureView, drawMin, drawMax, uv0, uv1, mapImgCol);
             draw_list->AddCallback(LinearSamplerCallback, nullptr);
         } else {
             if (!MapRenderState::transparentMinimapBackground) {
-                draw_list->AddCircleFilled(ImVec2(cx, cy), drawRadius, IM_COL32(20, 20, 20, 255), 64);
+                draw_list->AddCircleFilled(ImVec2(cx, cy), drawRadius, mapBgCol, 64);
             }
             draw_list->AddCallback(PointSamplerCallback, nullptr);
-            draw_list->AddImageRounded((void*)g_mapTextureView, drawMin, drawMax, uv0, uv1, IM_COL32_WHITE, actualDrawRadius);
+            draw_list->AddImageRounded((void*)g_mapTextureView, drawMin, drawMax, uv0, uv1, mapImgCol, actualDrawRadius);
             draw_list->AddCallback(LinearSamplerCallback, nullptr);
         }
 
@@ -3200,7 +3386,7 @@ namespace DX11Hook {
 
         // 绘制物理外边框
         if (MapRenderState::miniMapFrameStyle != 3) {
-            ImU32 frameCol = IM_COL32(30, 30, 30, 255);
+            ImU32 frameCol = IM_COL32(30, 30, 30, mapAlphaByte);
             float frameThick = 2.0f;
             if (MapRenderState::miniMapFrameStyle == 1) { // 纯色粗框 (4px)
                 frameThick = 4.0f;
@@ -3229,11 +3415,11 @@ namespace DX11Hook {
             char text[128];
             ImU32 color;
         };
-        InfoLine hudLines[8];
+        InfoLine hudLines[10];
         int hudLineCount = 0;
 
         auto addHudLine = [&](const char* str, ImU32 col) {
-            if (hudLineCount < 8 && str && str[0] != '\0') {
+            if (hudLineCount < 10 && str && str[0] != '\0') {
                 strncpy_s(hudLines[hudLineCount].text, sizeof(hudLines[hudLineCount].text), str, _TRUNCATE);
                 hudLines[hudLineCount].color = col;
                 hudLineCount++;
@@ -3273,6 +3459,16 @@ namespace DX11Hook {
             snprintf(chunkBuf, sizeof(chunkBuf), "%s: [%d, %d] in [%d, %d]",
                 LanguageManager::GetText("LABEL_CHUNK"), lx, lz, cxIdx, czIdx);
             addHudLine(chunkBuf, IM_COL32(200, 225, 255, 255));
+        }
+
+        // 1.6. 当前维度显示
+        if (MapRenderState::infoShowDimension) {
+            const char* dimKey = (MapRenderState::currentDimensionId == 1) ? "DIM_NETHER"
+                : ((MapRenderState::currentDimensionId == 2) ? "DIM_END" : "DIM_OVERWORLD");
+            char dimBuf[96];
+            snprintf(dimBuf, sizeof(dimBuf), "%s: %s",
+                LanguageManager::GetText("LABEL_DIMENSION"), LanguageManager::GetText(dimKey));
+            addHudLine(dimBuf, IM_COL32(235, 210, 255, 255));
         }
 
         // 2. 玩家朝向及轴向与角度
@@ -3472,6 +3668,11 @@ namespace DX11Hook {
                 float padX = std::clamp(6.0f * (hudFontSize / 18.0f), 5.0f, 12.0f);
                 float padY = std::clamp(2.0f * (hudFontSize / 18.0f), 1.0f, 4.0f);
                 float lineX = cx - txtSize.x * 0.5f;
+                if (MapRenderState::minimapTextAlign == 0) {
+                    lineX = cx - IM_MAP_R + padX;
+                } else if (MapRenderState::minimapTextAlign == 2) {
+                    lineX = cx + IM_MAP_R - txtSize.x - padX;
+                }
 
                 // 屏幕左右边缘防溢出安全保护，保证全部长文本（如区块、光照、坐标等）100% 完整显示在屏幕内
                 if (lineX + txtSize.x + padX > displayW - 4.0f) {
@@ -3560,7 +3761,10 @@ namespace DX11Hook {
                     if (pos.y + ts.y > displayH - 1.5f) pos.y = displayH - 1.5f - ts.y;
                 }
 
-                draw_list->AddText(font, compassFontSize, ImVec2(pos.x + 1, pos.y + 1), IM_COL32(0,0,0,200), text, NULL, 0.0f, NULL);
+                ImU32 compassShadowCol = ImGui::ColorConvertFloat4ToU32(ImVec4(
+                    MapRenderState::compassShadowColor[0], MapRenderState::compassShadowColor[1],
+                    MapRenderState::compassShadowColor[2], MapRenderState::compassShadowColor[3]));
+                draw_list->AddText(font, compassFontSize, ImVec2(pos.x + 1, pos.y + 1), compassShadowCol, text, NULL, 0.0f, NULL);
                 draw_list->AddText(font, compassFontSize, pos, textCol, text, NULL, 0.0f, NULL);
             };
             drawRotatedText(LanguageManager::GetText("COMPASS_N"), 0.0f, -textDist, northCol);
@@ -3694,7 +3898,7 @@ namespace DX11Hook {
             auto drawGridLine = [&](float lx0, float lz0, float lx1, float lz1,
                                     ImU32 lineCol = 0, float lineThick = -1.0f) {
                 if (lineCol == 0) lineCol = gridLineCol;
-                if (lineThick < 0.0f) lineThick = 1.0f;
+                if (lineThick < 0.0f) lineThick = std::clamp(MapRenderState::chunkGridLineWidth, 0.5f, 4.0f);
                 float r0x = lx0 * c_rot - lz0 * s_rot;
                 float r0y = lx0 * s_rot + lz0 * c_rot;
                 float r1x = lx1 * c_rot - lz1 * s_rot;
@@ -3779,17 +3983,28 @@ namespace DX11Hook {
             static uint64_t s_cachedMinimapGeneration = 0;
             RefreshRadarEntitySnapshot(s_cachedEntities, s_cachedLocalPlayerUuid, s_cachedMinimapGeneration);
 
-            for (const auto& ent : s_cachedEntities) {
+            for (size_t eIdx = 0; eIdx < s_cachedEntities.size(); ++eIdx) {
+                const auto& ent = MapRenderState::reverseEntityRadar
+                    ? s_cachedEntities[s_cachedEntities.size() - 1 - eIdx]
+                    : s_cachedEntities[eIdx];
                 if (ent.type == 0 && !s_cachedLocalPlayerUuid.empty() && ent.uuid == s_cachedLocalPlayerUuid) {
                     continue;
                 }
-                if (ent.type == 0 && !MapRenderState::radarShowPlayers) continue;
-                if (ent.type == 1 && !MapRenderState::radarShowHostile) continue;
-                if (ent.type == 2 && !MapRenderState::radarShowFriendly) continue;
-                if (ent.type == 3 && !MapRenderState::radarShowItems) continue;
+                bool isItemFrame = (ent.typeName.find("item_frame") != std::string::npos);
+                if (isItemFrame && !MapRenderState::radarItemFrames) continue;
+                if (!isItemFrame) {
+                    if (ent.type == 0 && !MapRenderState::radarShowPlayers) continue;
+                    if (ent.type == 1 && !MapRenderState::radarShowHostile) continue;
+                    if (ent.type == 2 && !MapRenderState::radarShowFriendly) continue;
+                    if (ent.type == 3 && !MapRenderState::radarShowItems) continue;
+                }
 
-                // [P4] 通配符包含/排除规则高级过滤
+                // [P4] 通配符包含/排除规则高级过滤 + 自定义实体雷达类别匹配
                 if (!RadarUtils::PassesRadarFilter(ent.typeName, ent.nameTag, MapRenderState::radarFilterInclude, MapRenderState::radarFilterExclude)) {
+                    continue;
+                }
+                const auto* customCat = RadarUtils::FindCustomRadarCategory(ent.typeName, ent.nameTag);
+                if (customCat && !customCat->enabled) {
                     continue;
                 }
 
@@ -3878,10 +4093,12 @@ namespace DX11Hook {
                 }
 
                 ID3D11ShaderResourceView* texSRV = nullptr;
-                if (ent.type == 0 && g_pd3dDevice) {
-                    texSRV = EntityIconManager::GetOrCreatePlayerHeadTexture(g_pd3dDevice, ent.uuid);
-                } else if (ent.type != 3 && g_pd3dDevice) {
-                    texSRV = EntityIconManager::GetEntityHeadTexture(g_pd3dDevice, ent.typeName, ent.nameTag);
+                if (!customCat || customCat->showIcon) {
+                    if (ent.type == 0 && g_pd3dDevice) {
+                        texSRV = EntityIconManager::GetOrCreatePlayerHeadTexture(g_pd3dDevice, ent.uuid);
+                    } else if (ent.type != 3 && g_pd3dDevice) {
+                        texSRV = EntityIconManager::GetEntityHeadTexture(g_pd3dDevice, ent.typeName, ent.nameTag);
+                    }
                 }
 
                 // [P4] 显示实体深度：根据可配置的起始高度差淡化暗化
@@ -3903,7 +4120,19 @@ namespace DX11Hook {
                     draw_list->AddImage((ImTextureID)texSRV, ImVec2(ex - hs, ez - hs), ImVec2(ex + hs, ez + hs), ImVec2(0, 0), ImVec2(1, 1), tintCol);
                 } else {
                     ImU32 col;
-                    if (ent.type == 0) col = IM_COL32((int)(255 * depthFactor), (int)(255 * depthFactor), (int)(255 * depthFactor), 255);
+                    if (customCat) {
+                        col = IM_COL32(
+                            (int)(customCat->dotColor[0] * 255.0f * depthFactor),
+                            (int)(customCat->dotColor[1] * 255.0f * depthFactor),
+                            (int)(customCat->dotColor[2] * 255.0f * depthFactor),
+                            (int)(std::clamp(customCat->dotColor[3], 0.0f, 1.0f) * 255.0f));
+                    } else if (ent.type == 2 && !ent.isTamed) {
+                        col = IM_COL32(
+                            (int)(MapRenderState::untamedColor[0] * 255.0f * depthFactor),
+                            (int)(MapRenderState::untamedColor[1] * 255.0f * depthFactor),
+                            (int)(MapRenderState::untamedColor[2] * 255.0f * depthFactor),
+                            (int)(std::clamp(MapRenderState::untamedColor[3], 0.0f, 1.0f) * 255.0f));
+                    } else if (ent.type == 0) col = IM_COL32((int)(255 * depthFactor), (int)(255 * depthFactor), (int)(255 * depthFactor), 255);
                     else if (ent.type == 1) col = IM_COL32((int)(255 * depthFactor), (int)(50 * depthFactor), (int)(50 * depthFactor), 255);
                     else if (ent.type == 2) col = IM_COL32((int)(50 * depthFactor), (int)(255 * depthFactor), (int)(50 * depthFactor), 255);
                     else col = IM_COL32((int)(255 * depthFactor), (int)(255 * depthFactor), (int)(50 * depthFactor), 255);
@@ -3911,6 +4140,17 @@ namespace DX11Hook {
                     if (g_tabHeld) dotR *= 2.0f;
                     draw_list->AddRectFilled(ImVec2(ex - dotR, ez - dotR), ImVec2(ex + dotR, ez + dotR), col);
                     hs = dotR;
+                    if (MapRenderState::entityIconNameFallback && (!customCat || customCat->showName)) {
+                        std::string fallbackName = !ent.nameTag.empty() ? ent.nameTag : ent.typeName;
+                        size_t colonPos = fallbackName.find(':');
+                        if (colonPos != std::string::npos) fallbackName = fallbackName.substr(colonPos + 1);
+                        if (!fallbackName.empty()) {
+                            float fbFontSz = std::clamp(fontSize * 0.65f, 8.0f * MapRenderState::globalUIScale, 14.0f * MapRenderState::globalUIScale);
+                            ImVec2 fbSz = font->CalcTextSizeA(fbFontSz, FLT_MAX, 0.0f, fallbackName.c_str());
+                            draw_list->AddText(font, fbFontSz, ImVec2(ex - fbSz.x * 0.5f + 1.0f, ez + dotR + 2.0f), IM_COL32(0, 0, 0, 210), fallbackName.c_str());
+                            draw_list->AddText(font, fbFontSz, ImVec2(ex - fbSz.x * 0.5f, ez + dotR + 1.0f), IM_COL32(255, 255, 255, 235), fallbackName.c_str());
+                        }
+                    }
                 }
 
                 if (isOverFrame) {
@@ -3953,7 +4193,7 @@ namespace DX11Hook {
                     }
 
                     // 命名牌实体始终显示名称（按住 Tab 放大小地图生物头像时，未命名生物不显示名称，仅命名牌生物显示）
-                    bool showThisName = !ent.nameTag.empty() && (MapRenderState::alwaysShowNametags || g_tabHeld);
+                    bool showThisName = !ent.nameTag.empty() && (MapRenderState::alwaysShowNametags || g_tabHeld) && (!customCat || customCat->showName);
                     if (showThisName) {
                         std::string displayName = ent.nameTag;
                         ImU32 nameCol = IM_COL32(255, 255, 255, 235);
@@ -4259,9 +4499,7 @@ namespace DX11Hook {
             }
         }
 
-        float aScale = MapRenderState::playerArrowScale;
-        draw_list->AddTriangleFilled(rotate(0, -10.0f * aScale), rotate(-7.0f * aScale, 10.0f * aScale), rotate(7.0f * aScale, 10.0f * aScale), IM_COL32(0, 0, 0, 255));
-        draw_list->AddTriangleFilled(rotate(0, -8.0f * aScale), rotate(-5.0f * aScale, 8.0f * aScale), rotate(5.0f * aScale, 8.0f * aScale), GetPlayerArrowColor());
+        DrawPlayerMarker(draw_list, cx, cy, rotate);
     }
 
     inline void UpdateRegionTexture(uint64_t hash, int& texCount, int maxTex = 8) {
@@ -4541,8 +4779,39 @@ namespace DX11Hook {
                 MapRenderState::miniMapOffsetY = spanY;
             }
 
+            // [HUD 编辑模式快捷键] C=居中吸附, F=镜像翻转 (偏左/右时水平翻转，已在水平正中时垂直翻转)
+            auto applyFlip = [&]() {
+                float safeSpanX = std::max(0.0f, spanX);
+                float safeSpanY = std::max(0.0f, spanY);
+                float midX = -safeSpanX * 0.5f;
+                if (safeSpanX > 1.0f && std::abs(MapRenderState::miniMapOffsetX - midX) > 10.0f) {
+                    MapRenderState::miniMapOffsetX = std::clamp(-safeSpanX - MapRenderState::miniMapOffsetX, -safeSpanX, 0.0f);
+                } else if (safeSpanY > 1.0f) {
+                    MapRenderState::miniMapOffsetY = std::clamp(safeSpanY - MapRenderState::miniMapOffsetY, 0.0f, safeSpanY);
+                }
+            };
+            if (!ImGui::GetIO().WantTextInput) {
+                if (ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+                    MapRenderState::miniMapOffsetX = -std::max(0.0f, spanX) * 0.5f;
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+                    applyFlip();
+                }
+            }
+
             ImGui::Spacing();
+            {
+                float halfW = (availWidth - spacing) * 0.5f;
+                if (ImGui::Button(LanguageManager::GetText("HUD_EDIT_CENTER_C"), ImVec2(halfW, 0))) {
+                    MapRenderState::miniMapOffsetX = -std::max(0.0f, spanX) * 0.5f;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(LanguageManager::GetText("HUD_EDIT_FLIP_F"), ImVec2(halfW, 0))) {
+                    applyFlip();
+                }
+            }
             ImGui::TextDisabled("%s", LanguageManager::GetText("MINIMAP_DRAG_HINT"));
+            ImGui::TextDisabled("%s", LanguageManager::GetText("HUD_EDIT_HOTKEY_HINT"));
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::Spacing();
@@ -6578,6 +6847,7 @@ namespace DX11Hook {
             static int  rgb[3]      = {255, 255, 255};
             static bool showOnMap   = true;
             static bool isPinned    = false;
+            static bool showBeaconBeam = true;
             static char folderBuf[128] = "";
             static std::string setChoice = "gui.chiyan_default";
             static int  isCaveChoice = -1;
@@ -6605,6 +6875,7 @@ namespace DX11Hook {
                     rgb[2] = (int)(col[2] * 255.0f);
                     showOnMap = targetWp.enabled;
                     isPinned = targetWp.pinned;
+                    showBeaconBeam = targetWp.showBeaconBeam;
                     targetDimChoice = (targetWp.dimId >= 0 && targetWp.dimId < 3) ? targetWp.dimId : 0;
                     isCaveChoice = targetWp.isCave;
                     snprintf(folderBuf, sizeof(folderBuf), "%s", targetWp.folder.c_str());
@@ -6749,10 +7020,11 @@ namespace DX11Hook {
                     }
                 }
 
+                ImGui::Checkbox(LanguageManager::GetText("WP_SHOW_BEACON_BEAM"), &showBeaconBeam);
                 ImGui::Spacing();
                 if (ImGui::Button(LanguageManager::GetText("WP_SAVE"), ImVec2(120.0f * curScale, 0))) {
                     int8_t finalCaveChoice = (targetDimChoice == 0) ? (int8_t)isCaveChoice : -1;
-                    WaypointManager::UpdateWaypoint(wpId, nameBuf, pos[0], pos[1], pos[2], col[0], col[1], col[2], showOnMap, isPinned, folderBuf, finalCaveChoice, targetDimChoice, setChoice);
+                    WaypointManager::UpdateWaypoint(wpId, nameBuf, pos[0], pos[1], pos[2], col[0], col[1], col[2], showOnMap, isPinned, folderBuf, finalCaveChoice, targetDimChoice, setChoice, showBeaconBeam);
                     ImGui::CloseCurrentPopup();
                     initialized = false;
                     NativeIME::Close();
@@ -8067,7 +8339,11 @@ namespace DX11Hook {
                             : (wp.isCave == 1 ? LanguageManager::GetText("DIM_CAVE") : LanguageManager::GetText("WP_TAB_OVERWORLD")));
                         snprintf(dimBuf, sizeof(dimBuf), " [%s]", dName);
                     }
-                    snprintf(subBuf, sizeof(subBuf), "%d, %d%s%s", wp.x, wp.z, distBuf, dimBuf);
+                    if (MapRenderState::hideWaypointCoords) {
+                        snprintf(subBuf, sizeof(subBuf), "***, ***%s%s", distBuf, dimBuf);
+                    } else {
+                        snprintf(subBuf, sizeof(subBuf), "%d, %d%s%s", wp.x, wp.z, distBuf, dimBuf);
+                    }
                     cDraw->AddText(mFont, mFontSize * 0.80f, ImVec2(textLeftX, subY), IM_COL32(145, 155, 168, 220), subBuf);
 
                     // 右侧：眼睛显隐切换按钮
@@ -9002,17 +9278,28 @@ namespace DX11Hook {
             static uint64_t s_cachedBigMapGeneration = 0;
             RefreshRadarEntitySnapshot(s_cachedBigMapEntities, s_cachedBigMapLocalUuid, s_cachedBigMapGeneration);
 
-            for (const auto& ent : s_cachedBigMapEntities) {
+            for (size_t eIdx = 0; eIdx < s_cachedBigMapEntities.size(); ++eIdx) {
+                const auto& ent = MapRenderState::reverseEntityRadar
+                    ? s_cachedBigMapEntities[s_cachedBigMapEntities.size() - 1 - eIdx]
+                    : s_cachedBigMapEntities[eIdx];
                 if (ent.type == 0 && !s_cachedBigMapLocalUuid.empty() && ent.uuid == s_cachedBigMapLocalUuid) {
                     continue;
                 }
-                if (ent.type == 0 && !MapRenderState::radarShowPlayers) continue;
-                if (ent.type == 1 && !MapRenderState::radarShowHostile) continue;
-                if (ent.type == 2 && !MapRenderState::radarShowFriendly) continue;
-                if (ent.type == 3 && !MapRenderState::radarShowItems) continue;
+                bool isItemFrame = (ent.typeName.find("item_frame") != std::string::npos);
+                if (isItemFrame && !MapRenderState::radarItemFrames) continue;
+                if (!isItemFrame) {
+                    if (ent.type == 0 && !MapRenderState::radarShowPlayers) continue;
+                    if (ent.type == 1 && !MapRenderState::radarShowHostile) continue;
+                    if (ent.type == 2 && !MapRenderState::radarShowFriendly) continue;
+                    if (ent.type == 3 && !MapRenderState::radarShowItems) continue;
+                }
 
-                // [P4] 通配符包含/排除规则高级过滤
+                // [P4] 通配符包含/排除规则高级过滤 + 自定义实体雷达类别匹配
                 if (!RadarUtils::PassesRadarFilter(ent.typeName, ent.nameTag, MapRenderState::radarFilterInclude, MapRenderState::radarFilterExclude)) {
+                    continue;
+                }
+                const auto* customCat = RadarUtils::FindCustomRadarCategory(ent.typeName, ent.nameTag);
+                if (customCat && !customCat->enabled) {
                     continue;
                 }
 
@@ -9030,10 +9317,12 @@ namespace DX11Hook {
                     }
 
                     ID3D11ShaderResourceView* texSRV = nullptr;
-                    if (ent.type == 0 && g_pd3dDevice) {
-                        texSRV = EntityIconManager::GetOrCreatePlayerHeadTexture(g_pd3dDevice, ent.uuid);
-                    } else if (ent.type != 3 && g_pd3dDevice) {
-                        texSRV = EntityIconManager::GetEntityHeadTexture(g_pd3dDevice, ent.typeName, ent.nameTag);
+                    if (!customCat || customCat->showIcon) {
+                        if (ent.type == 0 && g_pd3dDevice) {
+                            texSRV = EntityIconManager::GetOrCreatePlayerHeadTexture(g_pd3dDevice, ent.uuid);
+                        } else if (ent.type != 3 && g_pd3dDevice) {
+                            texSRV = EntityIconManager::GetEntityHeadTexture(g_pd3dDevice, ent.typeName, ent.nameTag);
+                        }
                     }
 
                     float is = 8.0f * MapRenderState::bigMapEntityScale;
@@ -9058,7 +9347,19 @@ namespace DX11Hook {
                         draw_list->AddImage((ImTextureID)texSRV, ImVec2(ex - is, ez - is), ImVec2(ex + is, ez + is), ImVec2(0, 0), ImVec2(1, 1), tintCol);
                     } else {
                         ImU32 col;
-                        if (ent.type == 0) col = IM_COL32((int)(255 * depthFactor), (int)(255 * depthFactor), (int)(255 * depthFactor), 255);
+                        if (customCat) {
+                            col = IM_COL32(
+                                (int)(customCat->dotColor[0] * 255.0f * depthFactor),
+                                (int)(customCat->dotColor[1] * 255.0f * depthFactor),
+                                (int)(customCat->dotColor[2] * 255.0f * depthFactor),
+                                (int)(std::clamp(customCat->dotColor[3], 0.0f, 1.0f) * 255.0f));
+                        } else if (ent.type == 2 && !ent.isTamed) {
+                            col = IM_COL32(
+                                (int)(MapRenderState::untamedColor[0] * 255.0f * depthFactor),
+                                (int)(MapRenderState::untamedColor[1] * 255.0f * depthFactor),
+                                (int)(MapRenderState::untamedColor[2] * 255.0f * depthFactor),
+                                (int)(std::clamp(MapRenderState::untamedColor[3], 0.0f, 1.0f) * 255.0f));
+                        } else if (ent.type == 0) col = IM_COL32((int)(255 * depthFactor), (int)(255 * depthFactor), (int)(255 * depthFactor), 255);
                         else if (ent.type == 1) col = IM_COL32((int)(255 * depthFactor), (int)(50 * depthFactor), (int)(50 * depthFactor), 255);
                         else if (ent.type == 2) col = IM_COL32((int)(50 * depthFactor), (int)(255 * depthFactor), (int)(50 * depthFactor), 255);
                         else col = IM_COL32((int)(255 * depthFactor), (int)(255 * depthFactor), (int)(50 * depthFactor), 255);
@@ -9089,7 +9390,7 @@ namespace DX11Hook {
                     }
 
                     // 命名牌实体始终显示名称
-                    if (MapRenderState::alwaysShowNametags && !ent.nameTag.empty()) {
+                    if (MapRenderState::alwaysShowNametags && !ent.nameTag.empty() && (!customCat || customCat->showName)) {
                         std::string displayName = ent.nameTag;
                         ImU32 nameCol = IM_COL32(255, 255, 255, 235);
                         if (isTamedHighlighted) {
@@ -9187,9 +9488,7 @@ namespace DX11Hook {
                 return ImVec2(px + (x * cosY - y * sinY), py + (x * sinY + y * cosY)); 
             };
 
-            float aScale = MapRenderState::playerArrowScale;
-            draw_list->AddTriangleFilled(rotate(0, -10.0f * aScale), rotate(-7.0f * aScale, 10.0f * aScale), rotate(7.0f * aScale, 10.0f * aScale), IM_COL32(0, 0, 0, 255));
-            draw_list->AddTriangleFilled(rotate(0, -8.0f * aScale), rotate(-5.0f * aScale, 8.0f * aScale), rotate(5.0f * aScale, 8.0f * aScale), GetPlayerArrowColor());
+            DrawPlayerMarker(draw_list, px, py, rotate);
         }
 
         // [Shift+左键框选高清PNG导出] 在大地图上绘制高亮选区框、CAD角标与实时HUD提示
@@ -9295,13 +9594,14 @@ namespace DX11Hook {
             float wZ0 = g_smoothPZ - (cy + MapRenderState::bigMapOffsetZ) / zm;
             float wZ1 = g_smoothPZ + (io.DisplaySize.y - cy - MapRenderState::bigMapOffsetZ) / zm;
 
+            const float gridLineThick = std::clamp(MapRenderState::chunkGridLineWidth, 0.5f, 4.0f);
             for (int b = (int)std::floor(wX0 / CHUNK_SIZE) * 16; b <= (int)std::ceil(wX1 / CHUNK_SIZE) * 16; b += 16) {
                 float lineX = cx + ((float)b - g_smoothPX) * zm + MapRenderState::bigMapOffsetX;
-                draw_list->AddLine(ImVec2(lineX, 0.0f), ImVec2(lineX, io.DisplaySize.y), gridLineCol, 1.0f);
+                draw_list->AddLine(ImVec2(lineX, 0.0f), ImVec2(lineX, io.DisplaySize.y), gridLineCol, gridLineThick);
             }
             for (int b = (int)std::floor(wZ0 / CHUNK_SIZE) * 16; b <= (int)std::ceil(wZ1 / CHUNK_SIZE) * 16; b += 16) {
                 float lineY = cy + ((float)b - g_smoothPZ) * zm + MapRenderState::bigMapOffsetZ;
-                draw_list->AddLine(ImVec2(0.0f, lineY), ImVec2(io.DisplaySize.x, lineY), gridLineCol, 1.0f);
+                draw_list->AddLine(ImVec2(0.0f, lineY), ImVec2(io.DisplaySize.x, lineY), gridLineCol, gridLineThick);
             }
         }
 
@@ -9544,7 +9844,9 @@ namespace DX11Hook {
                             prefixTag = std::string("[") + LanguageManager::GetText("TEMP_WAYPOINT_NAME") + "] ";
                         }
                         if (!MapRenderState::bigMapHideUI) {
-                            if (item.isCrossDim) {
+                            if (MapRenderState::hideWaypointCoords) {
+                                ImGui::SetTooltip("%s%s\nX: ***, Y: ***, Z: ***%s", prefixTag.c_str(), item.isCrossDim ? item.displayName.c_str() : wp.name.c_str(), distBuf);
+                            } else if (item.isCrossDim) {
                                 ImGui::SetTooltip("%s%s\n%s: X: %d, Y: %d, Z: %d\n%s: X: %d, Y: %d, Z: %d%s",
                                     prefixTag.c_str(), item.displayName.c_str(),
                                     LanguageManager::GetText("COORDS_OVERWORLD"), wp.x, wp.y, wp.z,
@@ -11494,6 +11796,7 @@ namespace DX11Hook {
                 { "HOTKEY_CENTER_CAMERA",         &MapRenderState::g_hotkeys.centerCamera,         defaults.centerCamera,         true  },
                 { "HOTKEY_SELECT_EXPORT_AREA",    &MapRenderState::g_hotkeys.selectExportArea,     defaults.selectExportArea,     true  },
                 { "HOTKEY_TOGGLE_SLIME_CHUNKS",   &MapRenderState::g_hotkeys.toggleSlimeChunks,    defaults.toggleSlimeChunks,    true  },
+                { "HOTKEY_TOGGLE_LIGHT_OVERLAY",  &MapRenderState::g_hotkeys.toggleLightOverlay,   defaults.toggleLightOverlay,   true  },
                 { "HOTKEY_SWITCH_WAYPOINT_SET",   &MapRenderState::g_hotkeys.switchWaypointSet,    defaults.switchWaypointSet,    true  },
                 { "HOTKEY_TOGGLE_HIGHWAYS",       &MapRenderState::g_hotkeys.toggleHighways,       defaults.toggleHighways,       true  },
                 { "HOTKEY_TOGGLE_ANARCHY_SETTINGS",&MapRenderState::g_hotkeys.toggleAnarchySettings,defaults.toggleAnarchySettings,true  },
@@ -12001,16 +12304,38 @@ namespace DX11Hook {
             static bool showNewSetPopup = false;
             static bool showRenameSetPopup = false;
             static bool showDeleteSetPopup = false;
+            static bool showClearSetPopup = false;
+            static bool showTransferSetPopup = false;
+            static bool showScaleSetPopup = false;
+            static bool scaleSetMultiply = true;
+            static char transferTargetSetBuf[128] = "";
             static bool show3DSettingsPopup = false;
             // 记录新建窗口当前帧的开启状态
             bool lastShowAddPopup = showAddPopup;
             static char searchBuf[256] = "";
             
-            // 顶栏第一排：搜索栏与新建按钮
-            ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x - 150.0f * curScale);
+            // 顶栏第一排：搜索栏、粘贴导入分享路径点与新建按钮
+            static std::string s_pasteImportMsg;
+            static auto s_pasteImportTime = std::chrono::steady_clock::now();
+            ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x - 245.0f * curScale);
             InputTextWithIME("##WPSearch", searchBuf, sizeof(searchBuf), LanguageManager::GetText("SEARCH_HINT"));
             ImGui::PopItemWidth();
-            
+
+            ImGui::SameLine();
+            if (ImGui::Button(LanguageManager::GetText("WP_PASTE_IMPORT"), ImVec2(90.0f * curScale, 0))) {
+                const char* clip = ImGui::GetClipboardText();
+                std::string parsedName;
+                if (clip && WaypointManager::ParseAndAddSharedWaypoint(clip, parsedName)) {
+                    s_pasteImportMsg = std::string(LanguageManager::GetText("WP_PASTE_IMPORT_OK")) + ": " + parsedName;
+                } else {
+                    s_pasteImportMsg = LanguageManager::GetText("WP_PASTE_IMPORT_FAIL");
+                }
+                s_pasteImportTime = std::chrono::steady_clock::now();
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", LanguageManager::GetText("WP_PASTE_IMPORT_DESC"));
+            }
+
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.227f, 0.455f, 0.212f, 0.88f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.282f, 0.565f, 0.263f, 0.96f));
@@ -12019,6 +12344,14 @@ namespace DX11Hook {
                 NativeIME::Close();
                 MapRenderState::addWaypointFromBigMap = false;
                 showAddPopup = true;
+            }
+            if (!s_pasteImportMsg.empty()) {
+                float elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - s_pasteImportTime).count();
+                if (elapsed < 4.0f) {
+                    ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", s_pasteImportMsg.c_str());
+                } else {
+                    s_pasteImportMsg.clear();
+                }
             }
             ImGui::PopStyleColor(3);
 
@@ -12061,26 +12394,33 @@ namespace DX11Hook {
                 ImGui::Text("%s:", LanguageManager::GetText("WP_SORT"));
                 ImGui::SameLine();
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 3);
-                const char* sortLabels[7] = {
+                const char* sortLabels[9] = {
                     LanguageManager::GetText("WP_SORT_TIME_DESC"),
                     LanguageManager::GetText("WP_SORT_TIME_ASC"),
                     LanguageManager::GetText("WP_SORT_NAME_ASC"),
                     LanguageManager::GetText("WP_SORT_NAME_DESC"),
                     LanguageManager::GetText("WP_SORT_DIST_ASC"),
                     LanguageManager::GetText("WP_SORT_DIST_DESC"),
-                    LanguageManager::GetText("WP_SORT_MANUAL")
+                    LanguageManager::GetText("WP_SORT_MANUAL"),
+                    LanguageManager::GetText("WP_SORT_SYMBOL"),
+                    LanguageManager::GetText("WP_SORT_ANGLE")
                 };
                 int curSort = MapRenderState::waypointSortMode;
-                if (curSort < 0 || curSort >= 7) curSort = 0;
+                if (curSort < 0 || curSort >= 9) curSort = 0;
                 ImGui::SetNextItemWidth(140.0f * curScale);
                 if (ImGui::BeginCombo("##WPSortCombo", sortLabels[curSort])) {
-                    for (int s = 0; s < 7; ++s) {
+                    for (int s = 0; s < 9; ++s) {
                         bool isSel = (curSort == s);
                         if (ImGui::Selectable(sortLabels[s], isSel)) {
                             MapRenderState::waypointSortMode = s;
                         }
                     }
                     ImGui::EndCombo();
+                }
+                ImGui::SameLine();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 1);
+                if (ImGui::Checkbox(LanguageManager::GetText("WP_SORT_REVERSED"), &MapRenderState::waypointSortReversed)) {
+                    LanguageManager::SaveConfig();
                 }
             }
 
@@ -12205,6 +12545,35 @@ namespace DX11Hook {
                     ImGui::SetTooltip("%s", LanguageManager::GetText("WP_SET_ONLY_SHOW_CURRENT_DESC"));
                 }
 
+                // “隐藏坐标”复选框
+                ImGui::SameLine();
+                if (ImGui::Checkbox(LanguageManager::GetText("HIDE_WP_COORDS"), &MapRenderState::hideWaypointCoords)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", LanguageManager::GetText("HIDE_WP_COORDS_DESC"));
+                }
+
+                // 集合批量操作：清空 / 转移 / ×8 / ÷8
+                if (ImGui::Button(LanguageManager::GetText("WP_SET_CLEAR"))) {
+                    showClearSetPopup = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(LanguageManager::GetText("WP_SET_TRANSFER"))) {
+                    transferTargetSetBuf[0] = '\0';
+                    showTransferSetPopup = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(LanguageManager::GetText("WP_SET_MUL_8"))) {
+                    scaleSetMultiply = true;
+                    showScaleSetPopup = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(LanguageManager::GetText("WP_SET_DIV_8"))) {
+                    scaleSetMultiply = false;
+                    showScaleSetPopup = true;
+                }
+
                 ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Button,        MapRenderState::show3DWaypoints ? ImVec4(0.227f, 0.455f, 0.212f, 0.88f) : ImVec4(0.165f, 0.180f, 0.196f, 0.92f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, MapRenderState::show3DWaypoints ? ImVec4(0.282f, 0.565f, 0.263f, 0.96f) : ImVec4(0.227f, 0.259f, 0.275f, 0.96f));
@@ -12315,10 +12684,37 @@ namespace DX11Hook {
                         }
                         case 6: // Manual: 手动排序
                             return a.order < b.order;
+                        case 7: { // Symbol: 首字母
+                            unsigned char ca = a.name.empty() ? 0 : static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a.name[0])));
+                            unsigned char cb = b.name.empty() ? 0 : static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b.name[0])));
+                            if (ca != cb) return ca < cb;
+                            return a.name < b.name;
+                        }
+                        case 8: { // Angle: 视角角距离
+                            bool aSame = (a.dimId == MapRenderState::currentDimensionId);
+                            bool bSame = (b.dimId == MapRenderState::currentDimensionId);
+                            if (aSame != bSame) return aSame > bSame;
+                            float yawRad = (g_playerYaw + 90.0f) * (3.14159265f / 180.0f);
+                            auto angleDiff = [&](const Waypoint& w) {
+                                float ang = std::atan2((float)(w.z - g_playerBlockZ), (float)(w.x - g_playerBlockX));
+                                float d = std::fmod(ang - yawRad + 3.14159265f * 3.0f, 3.14159265f * 2.0f) - 3.14159265f;
+                                return std::abs(d);
+                            };
+                            return angleDiff(a) < angleDiff(b);
+                        }
                         default:
                             return a.createdAt > b.createdAt;
                     }
                 });
+                if (MapRenderState::waypointSortReversed) {
+                    auto firstNormal = std::find_if(displayList.begin(), displayList.end(), [](const Waypoint& w) {
+                        return w.enabled && !w.pinned;
+                    });
+                    auto endNormal = std::find_if(firstNormal, displayList.end(), [](const Waypoint& w) {
+                        return !w.enabled;
+                    });
+                    std::reverse(firstNormal, endNormal);
+                }
             };
             sortDisplayList();
 
@@ -12572,13 +12968,27 @@ namespace DX11Hook {
                 char coordBuf[128];
                 if (wp.dimId == MapRenderState::currentDimensionId) {
                     double dDist = std::sqrt((double)(wp.x - g_playerBlockX) * (wp.x - g_playerBlockX) + (double)(wp.z - g_playerBlockZ) * (wp.z - g_playerBlockZ));
-                    if (dDist >= 1000.0) {
-                        snprintf(coordBuf, sizeof(coordBuf), "X:%d Y:%d Z:%d (%.1fkm)", wp.x, wp.y, wp.z, dDist / 1000.0);
+                    int kmThresh = MapRenderState::waypointDistanceKmThreshold;
+                    int kmPrec = std::clamp(MapRenderState::waypointDistancePrecision, 0, 2);
+                    char distPart[32];
+                    if (kmThresh > 0 && dDist >= (double)kmThresh) {
+                        char fmtBuf[16];
+                        snprintf(fmtBuf, sizeof(fmtBuf), " (%%.%dfkm)", kmPrec);
+                        snprintf(distPart, sizeof(distPart), fmtBuf, dDist / 1000.0);
                     } else {
-                        snprintf(coordBuf, sizeof(coordBuf), "X:%d Y:%d Z:%d (%.0fm)", wp.x, wp.y, wp.z, dDist);
+                        snprintf(distPart, sizeof(distPart), " (%.0fm)", dDist);
+                    }
+                    if (MapRenderState::hideWaypointCoords) {
+                        snprintf(coordBuf, sizeof(coordBuf), "X:*** Y:*** Z:***%s", distPart);
+                    } else {
+                        snprintf(coordBuf, sizeof(coordBuf), "X:%d Y:%d Z:%d%s", wp.x, wp.y, wp.z, distPart);
                     }
                 } else {
-                    snprintf(coordBuf, sizeof(coordBuf), "X:%d Y:%d Z:%d", wp.x, wp.y, wp.z);
+                    if (MapRenderState::hideWaypointCoords) {
+                        snprintf(coordBuf, sizeof(coordBuf), "X:*** Y:*** Z:***");
+                    } else {
+                        snprintf(coordBuf, sizeof(coordBuf), "X:%d Y:%d Z:%d", wp.x, wp.y, wp.z);
+                    }
                 }
                 float coordTextWidth = ImGui::CalcTextSize(coordBuf).x;
                 float coordStartX = buttonsStartX - coordTextWidth - 14.0f * curScale;
@@ -13025,6 +13435,113 @@ namespace DX11Hook {
                 ImGui::EndPopup();
             }
 
+            // 清空当前集合弹窗
+            if (showClearSetPopup) ImGui::OpenPopup(LanguageManager::GetText("WP_SET_CLEAR"));
+            if (ImGui::BeginPopupModal(LanguageManager::GetText("WP_SET_CLEAR"), &showClearSetPopup, ImGuiWindowFlags_AlwaysAutoResize)) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                    showClearSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                std::string curSet = WaypointManager::GetCurrentWaypointSet();
+                char warnMsg[256];
+                snprintf(warnMsg, sizeof(warnMsg), LanguageManager::GetText("WP_SET_CONFIRM_CLEAR"), WaypointManager::GetWaypointSetDisplayName(curSet).c_str());
+                ImGui::TextWrapped("%s", warnMsg);
+                ImGui::Spacing();
+                if (ImGui::Button(LanguageManager::GetText("CONFIRM_DELETE"), ImVec2(120.0f * curScale, 0))) {
+                    WaypointManager::ClearWaypointSet(curSet);
+                    selectedIds.clear();
+                    showClearSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(LanguageManager::GetText("WP_CANCEL"), ImVec2(120.0f * curScale, 0))) {
+                    showClearSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+
+            // 批量转移路径点至其他集合弹窗
+            if (showTransferSetPopup) ImGui::OpenPopup(LanguageManager::GetText("WP_SET_TRANSFER"));
+            if (ImGui::BeginPopupModal(LanguageManager::GetText("WP_SET_TRANSFER"), &showTransferSetPopup, ImGuiWindowFlags_AlwaysAutoResize)) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                    showTransferSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                std::string curSet = WaypointManager::GetCurrentWaypointSet();
+                static std::string s_transferTargetSet = "gui.chiyan_default";
+                auto allSets = WaypointManager::GetWaypointSets();
+                bool validTarget = false;
+                for (const auto& s : allSets) {
+                    if (s == s_transferTargetSet) { validTarget = true; break; }
+                }
+                if (!validTarget && !allSets.empty()) {
+                    s_transferTargetSet = allSets.front();
+                }
+
+                ImGui::Text("%s", selectedIds.empty()
+                    ? LanguageManager::GetText("WP_SET_TRANSFER_ALL_DESC")
+                    : LanguageManager::GetText("WP_SET_TRANSFER_SEL_DESC"));
+                ImGui::Spacing();
+                ImGui::SetNextItemWidth(220.0f * curScale);
+                if (ImGui::BeginCombo("##TransferTargetSetCombo", WaypointManager::GetWaypointSetDisplayName(s_transferTargetSet).c_str())) {
+                    for (const auto& s : allSets) {
+                        bool isSel = (s == s_transferTargetSet);
+                        if (ImGui::Selectable(WaypointManager::GetWaypointSetDisplayName(s).c_str(), isSel)) {
+                            s_transferTargetSet = s;
+                            transferTargetSetBuf[0] = '\0';
+                        }
+                        if (isSel) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::SetNextItemWidth(220.0f * curScale);
+                InputTextWithIME("##TransferNewSet", transferTargetSetBuf, sizeof(transferTargetSetBuf), LanguageManager::GetText("WP_SET_TRANSFER_NEW_HINT"));
+                ImGui::Spacing();
+                if (ImGui::Button(LanguageManager::GetText("CONFIRM"), ImVec2(120.0f * curScale, 0))) {
+                    std::string dstSet = (transferTargetSetBuf[0] != '\0') ? std::string(transferTargetSetBuf) : s_transferTargetSet;
+                    if (!dstSet.empty()) {
+                        WaypointManager::TransferWaypointsToSet(curSet, dstSet, selectedIds);
+                        selectedIds.clear();
+                    }
+                    showTransferSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(LanguageManager::GetText("WP_CANCEL"), ImVec2(120.0f * curScale, 0))) {
+                    showTransferSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+
+            // 批量坐标 ×8 / ÷8 确认弹窗
+            if (showScaleSetPopup) ImGui::OpenPopup(LanguageManager::GetText("WP_SET_SCALE_TITLE"));
+            if (ImGui::BeginPopupModal(LanguageManager::GetText("WP_SET_SCALE_TITLE"), &showScaleSetPopup, ImGuiWindowFlags_AlwaysAutoResize)) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                    showScaleSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                std::string curSet = WaypointManager::GetCurrentWaypointSet();
+                char warnMsg[256];
+                snprintf(warnMsg, sizeof(warnMsg),
+                    LanguageManager::GetText(scaleSetMultiply ? "WP_SET_CONFIRM_MUL_8" : "WP_SET_CONFIRM_DIV_8"),
+                    WaypointManager::GetWaypointSetDisplayName(curSet).c_str());
+                ImGui::TextWrapped("%s", warnMsg);
+                ImGui::Spacing();
+                if (ImGui::Button(LanguageManager::GetText("CONFIRM"), ImVec2(120.0f * curScale, 0))) {
+                    WaypointManager::ScaleWaypointsInSet(curSet, -1, scaleSetMultiply);
+                    showScaleSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(LanguageManager::GetText("WP_CANCEL"), ImVec2(120.0f * curScale, 0))) {
+                    showScaleSetPopup = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+
             // 3D 航点与信标设置弹窗
             if (show3DSettingsPopup) ImGui::OpenPopup(LanguageManager::GetText("GUI_3D_SETTINGS"));
             if (ImGui::BeginPopupModal(LanguageManager::GetText("GUI_3D_SETTINGS"), &show3DSettingsPopup, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -13190,6 +13707,38 @@ namespace DX11Hook {
                         LanguageManager::SaveConfig();
                     }
 
+                    // 同步补全：3D 最小渲染距离、公里换算阈值、小数位数、地图不透明度与底部新建
+                    ImGui::Spacing();
+                    char minDistFmt[64];
+                    if (MapRenderState::waypoint3DMinDistance == 0) snprintf(minDistFmt, sizeof(minDistFmt), "%s", LanguageManager::GetText("GUI_3D_MAX_DIST_UNLIMITED"));
+                    else snprintf(minDistFmt, sizeof(minDistFmt), "%d m", MapRenderState::waypoint3DMinDistance);
+                    ImGui::SetNextItemWidth(180.0f * curScale);
+                    if (ImGui::SliderInt(LanguageManager::GetText("GUI_3D_MIN_DIST"), &MapRenderState::waypoint3DMinDistance, 0, 500, minDistFmt)) {
+                        LanguageManager::SaveConfig();
+                    }
+
+                    char kmFmt[64];
+                    if (MapRenderState::waypointDistanceKmThreshold == 0) snprintf(kmFmt, sizeof(kmFmt), "%s", LanguageManager::GetText("WP_KM_NEVER"));
+                    else snprintf(kmFmt, sizeof(kmFmt), "%d m", MapRenderState::waypointDistanceKmThreshold);
+                    ImGui::SetNextItemWidth(180.0f * curScale);
+                    if (ImGui::SliderInt(LanguageManager::GetText("WP_DISTANCE_KM_THRESHOLD"), &MapRenderState::waypointDistanceKmThreshold, 0, 10000, kmFmt)) {
+                        LanguageManager::SaveConfig();
+                    }
+
+                    ImGui::SetNextItemWidth(180.0f * curScale);
+                    if (ImGui::SliderInt(LanguageManager::GetText("WP_DISTANCE_PRECISION"), &MapRenderState::waypointDistancePrecision, 0, 2, "%d")) {
+                        LanguageManager::SaveConfig();
+                    }
+
+                    ImGui::SetNextItemWidth(180.0f * curScale);
+                    if (ImGui::SliderFloat(LanguageManager::GetText("WP_OPACITY_ON_MAP"), &MapRenderState::waypointOpacityOnMap, 0.15f, 1.0f, "%.2f")) {
+                        LanguageManager::SaveConfig();
+                    }
+
+                    if (ImGui::Checkbox(LanguageManager::GetText("WP_CREATE_AT_BOTTOM"), &MapRenderState::waypointCreateAtBottom)) {
+                        LanguageManager::SaveConfig();
+                    }
+
                     ImGui::Unindent(15.0f * curScale);
                 }
 
@@ -13231,12 +13780,14 @@ namespace DX11Hook {
                 static float col[3] = {1.0f, 0.3f, 0.3f};
                 static int  rgb[3] = {255, 76, 76};
                 static bool isPinned = false;
+            static bool showBeaconBeam = true;
                 static int  isCaveChoice = -1;
                 static int  targetDimChoice = 0;
                 
                 if (ImGui::IsWindowAppearing()) {
                     nameBuf[0] = '\0'; 
                     isPinned = false;
+                showBeaconBeam = true;
                     setChoice = WaypointManager::GetCurrentWaypointSet();
 
                     if (MapRenderState::addWaypointDim >= 0 && MapRenderState::addWaypointDim < 3) {
@@ -13425,10 +13976,11 @@ namespace DX11Hook {
                     }
                 }
                 
+                ImGui::Checkbox(LanguageManager::GetText("WP_SHOW_BEACON_BEAM"), &showBeaconBeam);
                 ImGui::Spacing();
                 if (ImGui::Button(LanguageManager::GetText("WP_SAVE"), ImVec2(120.0f * curScale, 0))) {
                     int8_t finalCaveChoice = (targetDimChoice == 0) ? (int8_t)isCaveChoice : -1;
-                    WaypointManager::AddWaypoint(nameBuf, pos[0], pos[1], pos[2], col[0], col[1], col[2], targetDimChoice, isPinned, folderBuf, finalCaveChoice, setChoice);
+                    WaypointManager::AddWaypoint(nameBuf, pos[0], pos[1], pos[2], col[0], col[1], col[2], targetDimChoice, isPinned, folderBuf, finalCaveChoice, setChoice, showBeaconBeam);
                     if (s_wpTab != -1 && s_wpTab != targetDimChoice) {
                         s_wpTab = targetDimChoice;
                     }
@@ -15254,7 +15806,8 @@ namespace DX11Hook {
                                  MapRenderState::teleportState.load() == (int)MapRenderState::TeleportState::Validating ||
                                  MapRenderState::teleportState.load() == (int)MapRenderState::TeleportState::Failed);
             bool has3DWaypoints = MapRenderState::show3DWaypoints && (WaypointManager::GetWaypointCount() > 0 || (MapRenderState::show3DDeathpoints && DeathPointManager::GetDeathPointCount() > 0));
-                        bool needsRender = MapRenderState::showMiniMap || MapRenderState::IsUIActive() || isTeleportUI || has3DWaypoints ;
+            bool isChatScreenNow = (g_clientInstance && g_clientInstance->getScreenName().find("chat") != std::string::npos);
+            bool needsRender = MapRenderState::showMiniMap || MapRenderState::IsUIActive() || isTeleportUI || has3DWaypoints || isChatScreenNow;
             if (!needsRender) { return; }
 
             auto renderImGuiFrame = [&](ID3D11RenderTargetView* rtv) {
@@ -15361,6 +15914,7 @@ namespace DX11Hook {
                 // 【游戏内 3D 航点与贯天信标光柱渲染】
                 if (!MapRenderState::showBigMap && MapRenderState::show3DWaypoints) {
                     Render3DWaypoints(ImGui::GetBackgroundDrawList());
+                UpdateChatWaypointsAndRenderBar(curScale);
                 }
 
                 static bool s_wasBigMapActive = false;

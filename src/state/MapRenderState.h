@@ -26,6 +26,29 @@ namespace MapRenderState {
     inline bool bigMapHideUI = false;      // 大地图全套界面隐藏状态 (按 F1 切换)
     inline bool bigMapFollowPlayer = true; // [锁定跟随玩家] 大地图锁定跟随玩家视角 (持久化，默认开)
     inline bool closeBigMapAfterTeleport = true; // [传送后关闭大地图] 在全屏大地图选点传送后是否自动关闭大地图 (持久化，默认开)
+    inline char teleportDefaultCommand[128] = "/tp @s {x} {y} {z}"; // 自定义传送命令模板
+    inline bool partialYTeleportation = false;   // 传送时使用 Y 坐标偏移
+    inline float partialYOffset = 0.0f;          // Y 偏移量 (-10.0 ~ +10.0)
+
+    inline std::string FormatTeleportCommand(float x, float y, float z) {
+        float finalY = partialYTeleportation ? (y + partialYOffset) : y;
+        char bx[32], by[32], bz[32];
+        snprintf(bx, sizeof(bx), "%.2f", x);
+        snprintf(by, sizeof(by), "%.2f", finalY);
+        snprintf(bz, sizeof(bz), "%.2f", z);
+        std::string tpl = (teleportDefaultCommand[0] != '\0') ? teleportDefaultCommand : "/tp @s {x} {y} {z}";
+        auto replaceAll = [&](const std::string& from, const std::string& to) {
+            size_t pos = 0;
+            while ((pos = tpl.find(from, pos)) != std::string::npos) {
+                tpl.replace(pos, from.length(), to);
+                pos += to.length();
+            }
+        };
+        replaceAll("{x}", bx);
+        replaceAll("{y}", by);
+        replaceAll("{z}", bz);
+        return tpl;
+    }
 
     // [P1] 内嵌折叠路径点抽屉与镜头对齐状态 (持久化)
     inline bool bigMapWaypointDrawerOpen = false;  // 大地图路径点抽屉是否展开 (持久化)
@@ -238,7 +261,8 @@ namespace MapRenderState {
     // [新增] 路径点 UI 开启状态
     inline bool showWaypointUI = false;
     inline bool showDeathPointUI = false;
-    inline int waypointSortMode = 0; // 0=时间(最近), 1=时间(最远), 2=名称A-Z, 3=名称Z-A, 4=距离近-远, 5=距离远-近, 6=手动排序
+    inline int waypointSortMode = 0; // 0=时间(最近), 1=时间(最远), 2=名称A-Z, 3=名称Z-A, 4=距离近-远, 5=距离远-近, 6=手动排序, 7=首字母, 8=视角角距离
+    inline bool waypointSortReversed = false; // 反转路径点排序顺序
     inline std::string waypointFolderFilter = ""; // ""=全部文件夹, "__ROOT__"=未分类, 其他=文件夹名
 
     // [新增] 小地图路径点显示开关 (独立于路径点 enabled 属性，控制是否在小地图上绘制)
@@ -345,6 +369,7 @@ namespace MapRenderState {
         Hotkey toggleBigMapUI          = { 0x70, 0 }; // F1: 切换大地图全套界面隐藏 (默认 F1 键)
         Hotkey toggleFollowPlayer      = { 0, 0 };    // 切换大地图锁定跟随 (默认未绑定)
         Hotkey toggle3DWaypoints       = { 0, 0 };    // 切换游戏内 3D 路径点 (默认未绑定)
+        Hotkey toggleLightOverlay      = { 0, 0 };    // 切换光照叠加层 (默认未绑定)
 
         // 系统预设默认值 (单一来源，供"单行重置"与"全部重置"共用)
         static constexpr HotkeyBindings Defaults() {
@@ -375,6 +400,7 @@ namespace MapRenderState {
                 { 0, 0 },
                 { 0x70, 0 },
                 { 0, 0 },
+                { 0, 0 },
                 { 0, 0 }
             };
         }
@@ -395,6 +421,7 @@ namespace MapRenderState {
     // [P3] 路径点集合系统
     inline std::string currentWaypointSet = "gui.chiyan_default"; // 当前激活集合 (默认 gui.chiyan_default)
     inline bool onlyShowCurrentWaypointSet = false;              // 仅在地图显示当前集合 (默认关)
+    inline bool hideWaypointCoords = false;                      // 隐藏路径点坐标 (隐私保护，列表/抽屉/悬停显示为 ***)
     inline std::string g_waypointSetToast = "";                 // 集合切换 Toast 通知文本
     inline float g_waypointSetToastTimer = 0.0f;                // Toast 动画计时器 (秒)
     void TriggerWaypointSetToast(const std::string& setName);
@@ -414,6 +441,11 @@ namespace MapRenderState {
     inline bool show3DWaypointDistance = true;     // 悬浮显示距离数值
     inline bool waypoint3DClampToScreen = true;    // 屏幕边缘方位指示与贴边吸附
     inline int  waypoint3DMaxDistance = 5000;      // 最大渲染距离 (格)，0 为无限制
+    inline int  waypoint3DMinDistance = 0;         // 最小渲染距离 (格)，0 为不限制
+    inline int  waypointDistanceKmThreshold = 1000;// 距离自动换算 km 阈值 (0=从不)
+    inline int  waypointDistancePrecision = 1;     // km 距离小数位数 (0~2)
+    inline float waypointOpacityOnMap = 1.0f;      // 地图上路径点不透明度 (0.15~1.0)
+    inline bool waypointCreateAtBottom = false;    // 新建路径点放在列表底部
     inline float waypoint3DBeamOpacity = 0.65f;    // 光柱不透明度 (0.10f ~ 1.00f)
     inline float waypoint3DBeamRadius = 0.40f;     // 光柱宽度比例 (0.10f ~ 1.50f)
     inline float waypoint3DScale = 1.0f;           // 3D 航点图标与文字整体缩放 (0.50f ~ 2.00f)
@@ -449,7 +481,13 @@ namespace MapRenderState {
     inline int   compassLocation = 1;                            // 罗盘字标位置: 0=地图内侧, 1=边框圆环上
     inline int   northCompassColorMode = 0;                      // 北向标颜色模式: 0=经典鲜红, 1=跟随边框色, 2=自定义颜色
     inline float northCompassCustomColor[4] = { 1.0f, 0.29f, 0.29f, 1.0f }; // 北向标自定义颜色
+    inline bool  compassOverWaypoints = true;                    // 罗盘字标渲染在路径点/雷达上层
+    inline float compassShadowColor[4] = { 0.0f, 0.0f, 0.0f, 0.85f }; // 罗盘阴影颜色
+    inline float chunkGridLineWidth = 1.0f;                      // 区块网格线宽 (0.5~4.0)
     inline bool  keepEnlargedMinimapRotation = false;            // 临时放大小地图时保持视角旋转 (默认关)
+    inline bool  centeredEnlarged = false;                       // 放大小地图时居中显示 (默认关)
+    inline bool  zoomedOutEnlarged = true;                       // 放大小地图时拉远视野 (默认开，保持现有行为)
+    inline float caveZoom = 1.0f;                                // 洞穴模式自动推近倍率 (1.0=不推近, 1.0~3.0)
 
     // [P1] 史莱姆区块覆盖层与 HUD 推挤避让系统
     inline bool showSlimeChunks = false;       // 小地图史莱姆区块覆盖层 (默认关)
@@ -485,9 +523,24 @@ namespace MapRenderState {
     // [P4] 高级实体雷达系统 (Advanced Radar System)
     inline int   radarOverFrameMode = 0;       // 越界吸附边框: 0=关闭, 1=全部实体, 2=仅敌对生物, 3=仅其他玩家, 4=仅按住Tab时
     inline bool  radarHighlightTamed = true;   // 已驯服生物高亮显示 (默认开)
+    inline bool  reverseEntityRadar = false;   // 反转雷达渲染顺序
+    inline bool  entityIconNameFallback = false; // 找不到图标时回退显示实体名称
+    inline bool  radarItemFrames = false;      // 用点显示物品展示框
+    inline float untamedColor[4] = { 1.0f, 0.85f, 0.25f, 1.0f }; // 未驯服生物回退点颜色
     inline float radarDepthFadeStart = 1.5f;   // 景深淡出起始高度差 (默认 1.5 格, 1.0~30.0)
     inline char  radarFilterInclude[128] = ""; // 自定义包含规则 (逗号分隔通配符, 非空则仅显示匹配项)
     inline char  radarFilterExclude[128] = ""; // 自定义排除规则 (逗号分隔通配符, 匹配项被隐藏)
+
+    // 自定义实体雷达类别配置 (按列表顺序优先匹配)
+    struct CustomRadarCategory {
+        char  name[64] = "New Category";
+        char  patterns[160] = "";
+        bool  enabled = true;
+        bool  showIcon = true;
+        bool  showName = true;
+        float dotColor[4] = { 1.0f, 0.25f, 0.25f, 1.0f };
+    };
+    inline std::vector<CustomRadarCategory> customRadarCategories;
 
     // [大地图路径点缩放] (持久化保存)
     inline float bigMapWaypointScale = 1.0f; // 0.5x ~ 2.5x
@@ -656,6 +709,7 @@ namespace MapRenderState {
     float GetOptimalUIScale(float displayH = 0.0f);
 
     inline float miniMapScale = 1.0f; // 小地图本身大小缩放
+    inline float miniMapOpacity = 1.0f; // 小地图整体不透明度 (0.15f ~ 1.00f)
     inline float miniMapZoomRadius = 50.0f; // 小地图可视范围（玩家周围方块半径，10-200）
     inline bool minimapDoubleMinZoom = false; // 小地图最小变焦翻倍 (开启后视野缩放范围翻倍放大，展示 2 倍半径宏观地形)
     inline bool transparentMinimapBackground = false; // 小地图未加载区块透明化 (未扫描/未加载区域完全透明透出游戏画面)
@@ -680,6 +734,9 @@ namespace MapRenderState {
     inline bool infoShowTime = false;         // 显示游戏时间与现实时间 (第5项: 默认关)
     inline bool infoShowLight = false;        // 显示方块光照等级 (默认关)
     inline bool infoShowChunkCoords = false;  // 显示区块局部坐标与索引 (默认关)
+    inline bool infoShowDimension = false;    // 显示当前维度名称 (默认关)
+    inline int  minimapTextAlign = 1;         // 信息文本对齐: 0=左对齐, 1=居中(默认), 2=右对齐
+    inline bool hideMinimapUnderScreen = true;// 打开背包/箱子/聊天栏等原生界面时隐藏小地图 (默认开)
     inline bool infoShowBackground = true;    // 显示小地图信息栏深色背景底板 (默认开)
     inline bool alwaysShowNametags = true;    // 始终显示已命名实体名称 (默认开)
     inline std::atomic<int> g_blockLight{-1}; // 当前方块光照 (0-15)
@@ -763,6 +820,8 @@ namespace MapRenderState {
     inline bool biomeColorsInVanilla = true;   // 原版模式下群系染色
     inline bool mapLighting = true;            // 地图光照渲染 (记录并动态应用方块光照与昼夜明暗)
     inline bool displayStainedGlass = true;    // 显示染色玻璃与半透明覆盖层 (Overlay)
+    inline bool displayRedstone = true;        // 显示红石线/中继器/比较器/红石火把
+    inline bool blockTransparency = true;      // 方块透明度 (关闭时半透明块按实心着色不穿透)
     inline bool loadFlowers = true;            // 加载花朵 (渲染地表花朵色彩)
     inline bool showKelpOnMap = true;          // 在地图上显示海带 (水下海带/海草青绿色叠加显示)
     inline bool biomeBlending = true;          // 生物群系颜色平滑混合
@@ -866,6 +925,8 @@ namespace MapRenderState {
     inline bool showFootsteps = false;
     inline int playerArrowColor = 0; // 0=Red, 1=White, 2=Green, 3=Blue, 4=Yellow, 5=Purple, 6=Black, 7=Cyan
     inline float playerArrowScale = 1.0f; // 玩家箭头大小缩放 (0.50x ~ 2.00x)
+    inline int mainEntityAs = 0; // 自身玩家标识样式: 0=箭头(Arrow), 1=圆点(Dot), 2=十字准星(Crosshair)
+    inline float playerArrowOpacity = 1.0f; // 自身玩家标识不透明度 (0.15f ~ 1.00f)
     inline bool timeFormat24h = true;     // 24小时制时间格式 (true=24h, false=12h AM/PM)
     inline bool showWaypointDistance = false; // 小地图路径点显示直线距离
     inline bool showZoomButtons = true; // 大地图角落缩放按钮
@@ -1037,12 +1098,60 @@ namespace MapRenderState {
         ApplyMapLightingPrecomputed(r, g, b, packedLight, isCave, dimId, true, skyBright);
     }
 
+    // ==================== 光照叠加层 (防刷怪高亮) ====================
+    inline bool  lightOverlayEnabled = false;                          // 光照叠加层总开关 (默认关)
+    inline int   lightOverlayType = 0;                                 // 0=方块光照(Block), 1=天空光照(Sky), 2=最大值(Max), 3=两者同时满足(Both)
+    inline int   lightOverlayMinLight = 0;                             // 最小光照阈值 (0~15)
+    inline int   lightOverlayMaxLight = 0;                             // 最大光照阈值 (0~15，默认0对应现代版刷怪条件)
+    inline float lightOverlayColor[4] = { 1.0f, 0.25f, 0.2f, 0.55f };  // 叠加颜色 RGBA
+
+    // 将光照叠加层混合到像素 RGB (0..1 浮点)
+    inline void ApplyLightOverlay(float& r, float& g, float& b, uint8_t packedLight) noexcept {
+        if (!lightOverlayEnabled) return;
+        int skyL   = (packedLight >> 4) & 0x0F;
+        int blockL = packedLight & 0x0F;
+        int minL   = std::min(lightOverlayMinLight, lightOverlayMaxLight);
+        int maxL   = std::max(lightOverlayMinLight, lightOverlayMaxLight);
+
+        bool matched = false;
+        switch (lightOverlayType) {
+            case 0: matched = (blockL >= minL && blockL <= maxL); break;
+            case 1: matched = (skyL >= minL && skyL <= maxL); break;
+            case 2: {
+                int m = std::max(skyL, blockL);
+                matched = (m >= minL && m <= maxL);
+                break;
+            }
+            case 3:
+                matched = (blockL >= minL && blockL <= maxL && skyL >= minL && skyL <= maxL);
+                break;
+            default:
+                matched = (blockL >= minL && blockL <= maxL);
+                break;
+        }
+        if (!matched) return;
+
+        float a = std::clamp(lightOverlayColor[3], 0.0f, 1.0f);
+        r = r * (1.0f - a) + lightOverlayColor[0] * a;
+        g = g * (1.0f - a) + lightOverlayColor[1] * a;
+        b = b * (1.0f - a) + lightOverlayColor[2] * a;
+    }
+
     // ==================== 全局与分面板默认设置重置 ====================
     inline void ResetMiniMapSettingsToDefaults() {
         showMiniMap = true;
         isSquareMap = false;
         rotateMiniMap = false;
         miniMapScale = 1.0f;
+        miniMapOpacity = 1.0f;
+        lightOverlayEnabled = false;
+        lightOverlayType = 0;
+        lightOverlayMinLight = 0;
+        lightOverlayMaxLight = 0;
+        lightOverlayColor[0] = 1.0f;
+        lightOverlayColor[1] = 0.25f;
+        lightOverlayColor[2] = 0.2f;
+        lightOverlayColor[3] = 0.55f;
         miniMapOffsetX = 0.0f;
         miniMapOffsetY = 0.0f;
         miniMapZoomRadius = 50.0f;
@@ -1054,6 +1163,8 @@ namespace MapRenderState {
         showCompass = true;
         compassScale = 1.0f;
         playerArrowScale = 1.0f;
+        mainEntityAs = 0;
+        playerArrowOpacity = 1.0f;
         infoShowBackground = true;
         infoShowCoords = true;
         infoShowNetherCoords = false;
@@ -1065,6 +1176,9 @@ namespace MapRenderState {
         timeFormat24h = true;
         infoShowLight = false;
         infoShowChunkCoords = false;
+        infoShowDimension = false;
+        minimapTextAlign = 1;
+        hideMinimapUnderScreen = true;
         radarHeightIndicators = true;
         entityDepth = true;
         alwaysShowNametags = true;
@@ -1089,6 +1203,9 @@ namespace MapRenderState {
         northCompassColorMode = 0;
         northCompassCustomColor[0] = 1.0f; northCompassCustomColor[1] = 0.29f; northCompassCustomColor[2] = 0.29f; northCompassCustomColor[3] = 1.0f;
         keepEnlargedMinimapRotation = false;
+        centeredEnlarged = false;
+        zoomedOutEnlarged = true;
+        caveZoom = 1.0f;
         onlyShowCurrentWaypointSet = false;
         currentWaypointSet = "gui.chiyan_default";
         show3DWaypoints = true;
@@ -1132,6 +1249,8 @@ namespace MapRenderState {
         showZoomButtons = true;
         playerArrowColor = 0;
         playerArrowScale = 1.0f;
+        mainEntityAs = 0;
+        playerArrowOpacity = 1.0f;
         terrainSlopes = 2;
         terrainDepth = true;
         adjustHeightForShortBlocks = true;
@@ -1242,6 +1361,16 @@ namespace RadarUtils {
             }
         }
         return true;
+    }
+
+    inline const MapRenderState::CustomRadarCategory* FindCustomRadarCategory(const std::string& typeName, const std::string& nameTag) {
+        for (const auto& cat : MapRenderState::customRadarCategories) {
+            if (cat.patterns[0] == '\0') continue;
+            if (MatchesCommaPatterns(cat.patterns, typeName, nameTag)) {
+                return &cat;
+            }
+        }
+        return nullptr;
     }
 }
 

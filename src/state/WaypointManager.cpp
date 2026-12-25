@@ -111,6 +111,7 @@ namespace WaypointManager {
                 wp.createdAt = item.value("createdAt", (uint64_t)0);
                 wp.order = item.value("order", (int)g_waypoints.size());
                 wp.isCave = item.value("isCave", (int8_t)-1);
+                wp.showBeaconBeam = item.value("showBeaconBeam", true);
                 if (!wp.folder.empty()) {
                     g_customFolders.insert(wp.folder);
                 }
@@ -149,6 +150,7 @@ namespace WaypointManager {
             obj["createdAt"] = wp.createdAt;
             obj["order"] = wp.order;
             obj["isCave"] = (int)wp.isCave;
+            obj["showBeaconBeam"] = wp.showBeaconBeam;
             int d = (wp.dimId >= 0 && wp.dimId < 3) ? wp.dimId : g_currentDim;
             if (d >= 0 && d < 3) {
                 groups[d].push_back(obj);
@@ -318,7 +320,7 @@ namespace WaypointManager {
         return g_currentMapId.empty() ? "default" : g_currentMapId;
     }
 
-    std::string AddWaypoint(const std::string& name, int x, int y, int z, float r, float g, float b, int dimId, bool pinned, const std::string& folder, int8_t isCave, const std::string& set) {
+    std::string AddWaypoint(const std::string& name, int x, int y, int z, float r, float g, float b, int dimId, bool pinned, const std::string& folder, int8_t isCave, const std::string& set, bool showBeaconBeam) {
         Waypoint wp;
         wp.id = GenerateID();
         wp.name = name;
@@ -334,15 +336,25 @@ namespace WaypointManager {
         wp.set = finalSet;
         wp.folder = folder;
         wp.isCave = isCave;
+        wp.showBeaconBeam = showBeaconBeam;
         wp.createdAt = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
 
         {
             std::lock_guard<std::mutex> lock(g_wpMutex);
-            wp.order = (int)g_waypoints.size();
+            if (MapRenderState::waypointCreateAtBottom) {
+                wp.order = (int)g_waypoints.size();
+            } else {
+                for (auto& existing : g_waypoints) existing.order += 1;
+                wp.order = 0;
+            }
             if (!wp.folder.empty()) g_customFolders.insert(wp.folder);
             if (!wp.set.empty() && wp.set != "gui.chiyan_default") g_customSets.insert(wp.set);
-            g_waypoints.push_back(wp);
+            if (MapRenderState::waypointCreateAtBottom) {
+                g_waypoints.push_back(wp);
+            } else {
+                g_waypoints.insert(g_waypoints.begin(), wp);
+            }
         }
         SaveWaypoints();
         return wp.id;
@@ -469,7 +481,7 @@ namespace WaypointManager {
         if (changed) SaveWaypoints();
     }
 
-    void UpdateWaypoint(const std::string& id, const std::string& name, int x, int y, int z, float r, float g, float b, bool enabled, bool pinned, const std::string& folder, int8_t isCave, int dimId, const std::string& set) {
+    void UpdateWaypoint(const std::string& id, const std::string& name, int x, int y, int z, float r, float g, float b, bool enabled, bool pinned, const std::string& folder, int8_t isCave, int dimId, const std::string& set, bool showBeaconBeam) {
         {
             std::lock_guard<std::mutex> lock(g_wpMutex);
             auto it = std::find_if(g_waypoints.begin(), g_waypoints.end(),
@@ -487,6 +499,7 @@ namespace WaypointManager {
             it->set = finalSet;
             it->folder = folder;
             it->isCave = isCave;
+            it->showBeaconBeam = showBeaconBeam;
             if (dimId >= 0 && dimId < 3) {
                 it->dimId = dimId;
             }
@@ -778,6 +791,186 @@ namespace WaypointManager {
             LanguageManager::SaveConfig();
         }
         SaveWaypoints();
+    }
+
+    int ClearWaypointSet(const std::string& setName) {
+        std::string targetSet = setName.empty() ? "gui.chiyan_default" : setName;
+        int removed = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_wpMutex);
+            auto it = g_waypoints.begin();
+            while (it != g_waypoints.end()) {
+                std::string wpSet = it->set.empty() ? "gui.chiyan_default" : it->set;
+                if (wpSet == targetSet) {
+                    g_deletedWaypoints.push_back(*it);
+                    if (g_deletedWaypoints.size() > 50) {
+                        g_deletedWaypoints.erase(g_deletedWaypoints.begin());
+                    }
+                    g_lastDeletedWaypoint = *it;
+                    g_hasDeletedWaypoint = true;
+                    it = g_waypoints.erase(it);
+                    ++removed;
+                } else {
+                    ++it;
+                }
+            }
+        }
+        if (removed > 0) {
+            SaveWaypoints();
+        }
+        return removed;
+    }
+
+    int TransferWaypointsToSet(const std::string& fromSet, const std::string& toSet, const std::set<std::string>& ids) {
+        std::string srcSet = fromSet.empty() ? "gui.chiyan_default" : fromSet;
+        std::string dstSet = toSet.empty() ? "gui.chiyan_default" : toSet;
+        if (ids.empty() && srcSet == dstSet) return 0;
+
+        int moved = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_wpMutex);
+            if (dstSet != "gui.chiyan_default") {
+                g_customSets.insert(dstSet);
+            }
+            for (auto& wp : g_waypoints) {
+                std::string wpSet = wp.set.empty() ? "gui.chiyan_default" : wp.set;
+                bool match = ids.empty() ? (wpSet == srcSet) : (ids.count(wp.id) > 0);
+                if (match && wpSet != dstSet) {
+                    wp.set = dstSet;
+                    ++moved;
+                }
+            }
+        }
+        if (moved > 0) {
+            SaveWaypoints();
+        }
+        return moved;
+    }
+
+    int ScaleWaypointsInSet(const std::string& setName, int dimFilter, bool multiply) {
+        std::string targetSet = setName.empty() ? "gui.chiyan_default" : setName;
+        int scaled = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_wpMutex);
+            for (auto& wp : g_waypoints) {
+                std::string wpSet = wp.set.empty() ? "gui.chiyan_default" : wp.set;
+                if (wpSet != targetSet) continue;
+                if (dimFilter != -1 && wp.dimId != dimFilter) continue;
+                if (multiply) {
+                    wp.x = static_cast<int>(std::clamp(static_cast<long long>(wp.x) * 8LL, -30000000LL, 30000000LL));
+                    wp.z = static_cast<int>(std::clamp(static_cast<long long>(wp.z) * 8LL, -30000000LL, 30000000LL));
+                } else {
+                    wp.x = static_cast<int>(std::floor(static_cast<double>(wp.x) / 8.0));
+                    wp.z = static_cast<int>(std::floor(static_cast<double>(wp.z) / 8.0));
+                }
+                ++scaled;
+            }
+        }
+        if (scaled > 0) {
+            SaveWaypoints();
+        }
+        return scaled;
+    }
+
+    bool ParseSharedWaypoint(const std::string& text, ParsedSharedWaypoint& out) {
+        out = ParsedSharedWaypoint{};
+        if (text.empty()) return false;
+
+        // 1. Xaero 分享格式: xaero-waypoint:名称:首字母:X:Y:Z:颜色:是否旋转:维度
+        size_t xPos = text.find("xaero-waypoint:");
+        if (xPos != std::string::npos) {
+            std::string body = text.substr(xPos + 15);
+            size_t endLine = body.find_first_of("\r\n");
+            if (endLine != std::string::npos) body = body.substr(0, endLine);
+            std::vector<std::string> parts;
+            size_t start = 0;
+            while (start <= body.size()) {
+                size_t col = body.find(':', start);
+                if (col == std::string::npos) {
+                    parts.push_back(body.substr(start));
+                    break;
+                }
+                parts.push_back(body.substr(start, col - start));
+                start = col + 1;
+            }
+            if (parts.size() >= 6) {
+                try {
+                    out.name = parts[0].empty() ? "Shared Waypoint" : parts[0];
+                    out.x = std::stoi(parts[2]);
+                    out.y = (parts[3] == "~") ? 64 : std::stoi(parts[3]);
+                    out.z = std::stoi(parts[4]);
+                    out.dimId = -1;
+                    if (parts.size() >= 9) {
+                        if (parts[8].find("nether") != std::string::npos) out.dimId = 1;
+                        else if (parts[8].find("end") != std::string::npos) out.dimId = 2;
+                        else if (parts[8].find("overworld") != std::string::npos) out.dimId = 0;
+                    }
+                    out.matchStart = xPos;
+                    out.matchEnd = xPos + 15 + body.size();
+                    return true;
+                } catch (...) {}
+            }
+        }
+
+        // 2. 尝试提取引号内的名称 (兼容本模组格式: 路径点 '名称': X: 1, Y: 2, Z: 3)
+        out.name = "Shared Waypoint";
+        size_t q1 = text.find('\'');
+        if (q1 != std::string::npos) {
+            size_t q2 = text.find('\'', q1 + 1);
+            if (q2 != std::string::npos && q2 > q1 + 1) {
+                out.name = text.substr(q1 + 1, q2 - q1 - 1);
+            }
+        }
+
+        // 3. 解析 X: num, Y: num, Z: num
+        auto parseLabeledInt = [&](char label, int& outVal, size_t& outStart, size_t& outEnd) -> bool {
+            for (size_t i = 0; i < text.size(); ++i) {
+                char c = text[i];
+                if (c == label || c == static_cast<char>(label + 32)) {
+                    if (i > 0 && std::isalpha(static_cast<unsigned char>(text[i - 1]))) continue;
+                    size_t p = i + 1;
+                    while (p < text.size() && (text[p] == ' ' || text[p] == ':' || text[p] == '=')) ++p;
+                    if (p < text.size() && (text[p] == '-' || text[p] == '+' || std::isdigit(static_cast<unsigned char>(text[p])))) {
+                        try {
+                            size_t used = 0;
+                            outVal = std::stoi(text.substr(p), &used);
+                            if (used > 0) {
+                                outStart = i;
+                                outEnd = p + used;
+                                return true;
+                            }
+                        } catch (...) {}
+                    }
+                }
+            }
+            return false;
+        };
+
+        int px = 0, py = 64, pz = 0;
+        size_t xs = 0, xe = 0, ys = 0, ye = 0, zs = 0, ze = 0;
+        if (parseLabeledInt('X', px, xs, xe) && parseLabeledInt('Z', pz, zs, ze)) {
+            bool hasY = parseLabeledInt('Y', py, ys, ye);
+            out.x = px;
+            out.y = py;
+            out.z = pz;
+            out.dimId = -1;
+            if (text.find("下界") != std::string::npos || text.find("Nether") != std::string::npos || text.find("nether") != std::string::npos) out.dimId = 1;
+            else if (text.find("末地") != std::string::npos || text.find("End") != std::string::npos) out.dimId = 2;
+            else if (text.find("主世界") != std::string::npos || text.find("Overworld") != std::string::npos) out.dimId = 0;
+            out.matchStart = hasY ? std::min({xs, ys, zs}) : std::min(xs, zs);
+            out.matchEnd = hasY ? std::max({xe, ye, ze}) : std::max(xe, ze);
+            return true;
+        }
+        return false;
+    }
+
+    bool ParseAndAddSharedWaypoint(const std::string& text, std::string& outName) {
+        outName.clear();
+        ParsedSharedWaypoint parsed;
+        if (!ParseSharedWaypoint(text, parsed)) return false;
+        AddWaypoint(parsed.name, parsed.x, parsed.y, parsed.z, 0.25f, 0.85f, 1.0f, parsed.dimId, false, "", -1, MapRenderState::currentWaypointSet);
+        outName = parsed.name;
+        return true;
     }
 
     void CycleNextWaypointSet() {

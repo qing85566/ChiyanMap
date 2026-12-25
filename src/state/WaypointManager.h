@@ -22,9 +22,10 @@ struct Waypoint {
     uint64_t createdAt = 0;  // 创建时间戳（毫秒）
     int order = 0;           // 手动排序次序
     mutable int8_t isCave = -1; // 主世界层级: -1=自动判定, 0=地表之上, 1=洞穴内
+    bool showBeaconBeam = true; // 是否单独显示该路径点的 3D 信标光柱
 
     // 构造函数
-    Waypoint() : x(0), y(0), z(0), r(1.f), g(1.f), b(1.f), enabled(true), dimId(0), pinned(false), isTemporary(false), folder(""), set("gui.chiyan_default"), createdAt(0), order(0), isCave(-1) {}
+    Waypoint() : x(0), y(0), z(0), r(1.f), g(1.f), b(1.f), enabled(true), dimId(0), pinned(false), isTemporary(false), folder(""), set("gui.chiyan_default"), createdAt(0), order(0), isCave(-1), showBeaconBeam(true) {}
 };
 
 namespace WaypointManager {
@@ -41,14 +42,14 @@ namespace WaypointManager {
     void LoadWaypoints();
 
     // 增删查改接口
-    std::string AddWaypoint(const std::string& name, int x, int y, int z, float r, float g, float b, int dimId = -1, bool pinned = false, const std::string& folder = "", int8_t isCave = -1, const std::string& set = "gui.chiyan_default");
+    std::string AddWaypoint(const std::string& name, int x, int y, int z, float r, float g, float b, int dimId = -1, bool pinned = false, const std::string& folder = "", int8_t isCave = -1, const std::string& set = "gui.chiyan_default", bool showBeaconBeam = true);
     void RemoveWaypoint(const std::string& id);
     void RemoveWaypoints(const std::set<std::string>& ids);
     void ToggleWaypoint(const std::string& id);
     void ToggleWaypointPin(const std::string& id);
     void SetAllWaypointsEnabled(bool enabled, const std::vector<std::string>& targetIds = {});
     void SetWaypointsEnabled(bool enabled, const std::set<std::string>& targetIds);
-    void UpdateWaypoint(const std::string& id, const std::string& name, int x, int y, int z, float r, float g, float b, bool enabled, bool pinned = false, const std::string& folder = "", int8_t isCave = -1, int dimId = -1, const std::string& set = "gui.chiyan_default");
+    void UpdateWaypoint(const std::string& id, const std::string& name, int x, int y, int z, float r, float g, float b, bool enabled, bool pinned = false, const std::string& folder = "", int8_t isCave = -1, int dimId = -1, const std::string& set = "gui.chiyan_default", bool showBeaconBeam = true);
     bool RestoreLastDeletedWaypoint();
     int GetDeletedWaypointCount();
     std::string GetLastDeletedWaypointName();
@@ -74,6 +75,20 @@ namespace WaypointManager {
     void AddWaypointSet(const std::string& setName);
     void RenameWaypointSet(const std::string& oldName, const std::string& newName);
     void DeleteWaypointSet(const std::string& setName);
+    int ClearWaypointSet(const std::string& setName);
+    int TransferWaypointsToSet(const std::string& fromSet, const std::string& toSet, const std::set<std::string>& ids = {});
+    int ScaleWaypointsInSet(const std::string& setName, int dimFilter, bool multiply);
+    struct ParsedSharedWaypoint {
+        std::string name;
+        int x = 0;
+        int y = 64;
+        int z = 0;
+        int dimId = -1;
+        size_t matchStart = std::string::npos;
+        size_t matchEnd = std::string::npos;
+    };
+    bool ParseSharedWaypoint(const std::string& text, ParsedSharedWaypoint& out);
+    bool ParseAndAddSharedWaypoint(const std::string& text, std::string& outName);
     void CycleNextWaypointSet();
     std::string GetCurrentWaypointSet();
     void SetCurrentWaypointSet(const std::string& setName);

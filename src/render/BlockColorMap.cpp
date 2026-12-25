@@ -137,6 +137,22 @@ std::string GetHorizontalWoodName(std::string_view name) {
     return result;
 }
 
+// [红石元件判定] 用于 "Display Redstone" (显示红石) 开关控制
+bool IsRedstoneBlock(std::string_view rawName) noexcept {
+    if (rawName.empty() || IsCommonOpaqueSolid(rawName)) return false;
+    FastLowerString lower(rawName);
+    std::string_view name = lower.get();
+    return name.find("redstone_wire") != std::string_view::npos ||
+           name.find("redstone_torch") != std::string_view::npos ||
+           name.find("unlit_redstone_torch") != std::string_view::npos ||
+           name.find("powered_repeater") != std::string_view::npos ||
+           name.find("unpowered_repeater") != std::string_view::npos ||
+           name.find("repeater") != std::string_view::npos ||
+           name.find("powered_comparator") != std::string_view::npos ||
+           name.find("unpowered_comparator") != std::string_view::npos ||
+           name.find("comparator") != std::string_view::npos;
+}
+
 // [花朵方块判定] 用于 "Load Flowers" (加载花朵) 开关控制
 bool IsFlowerBlock(std::string_view rawName) noexcept {
     if (rawName.empty() || IsCommonOpaqueSolid(rawName)) return false;
@@ -1491,7 +1507,7 @@ mce::Color GetBlockColor(std::string_view rawName, mce::Color grassCol, mce::Col
         {"redstone_torch", mce::Color(0.970f, 0.080f, 0.080f, 1.00f)},
         {"redstone_wall_torch", mce::Color(0.970f, 0.080f, 0.080f, 1.00f)},
         {"unlit_redstone_torch", mce::Color(0.352f, 0.140f, 0.088f, 1.00f)},
-        {"redstone_wire", mce::Color(0.969f, 0.969f, 0.969f, 1.00f)},
+        {"redstone_wire", mce::Color(0.700f, 0.060f, 0.020f, 1.00f)},
         {"reinforced_deepslate", mce::Color(0.314f, 0.325f, 0.310f, 1.00f)},
         {"repeater", mce::Color(0.306f, 0.200f, 0.125f, 1.00f)},
         {"repeating_command_block", mce::Color(0.478f, 0.380f, 0.624f, 1.00f)},

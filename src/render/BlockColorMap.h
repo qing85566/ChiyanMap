@@ -11,6 +11,7 @@ bool IsPillarLogOrStem(std::string_view rawName) noexcept;
 std::string GetHorizontalWoodName(std::string_view name);
 bool IsFlowerBlock(std::string_view rawName) noexcept;
 bool IsGlassOrStainedGlassBlock(std::string_view rawName) noexcept;
+bool IsRedstoneBlock(std::string_view rawName) noexcept;
 bool GetTranslucentOverlayColor(std::string_view rawName, mce::Color& outColor, float& outAlpha) noexcept;
 uint8_t GetIntrinsicBlockLight(std::string_view rawName) noexcept;
 mce::Color GetVanillaBlockColor(std::string_view rawName, mce::Color grassCol, mce::Color foliageCol, mce::Color waterCol, bool useBiomeColors);

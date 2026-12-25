@@ -1378,6 +1378,7 @@ namespace MapCacheManager {
                 enableLighting,
                 skyBright
             );
+            MapRenderState::ApplyLightOverlay(fr, fg, fb, region->lightLevels[hIdx]);
 
             outBuffer[idx + 0] = (uint8_t)(std::clamp(fr, 0.0f, 1.0f) * 255.0f);
             outBuffer[idx + 1] = (uint8_t)(std::clamp(fg, 0.0f, 1.0f) * 255.0f);
@@ -1477,6 +1478,7 @@ namespace MapCacheManager {
                     enableLighting,
                     skyBright
                 );
+                MapRenderState::ApplyLightOverlay(fr, fg, fb, region->lightLevels[hIdx]);
 
                 outBuffer[idx + 0] = (uint8_t)(std::clamp(fr, 0.0f, 1.0f) * 255.0f);
                 outBuffer[idx + 1] = (uint8_t)(std::clamp(fg, 0.0f, 1.0f) * 255.0f);

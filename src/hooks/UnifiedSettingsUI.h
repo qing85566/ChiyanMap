@@ -60,8 +60,9 @@ namespace UnifiedSettingsUI {
     inline std::unordered_set<std::string> s_expandedIds;
     inline std::string s_hoveredDesc;
     inline std::string s_selectedRowId;
-    inline float s_lastColStateOffset = 155.0f; // 从右侧边缘算起的“状态”列左边界
-    inline float s_lastColKeyOffset   = 100.0f; // 从右侧边缘算起的“按键”列左边界
+    inline float s_lastColStateOffset = 214.0f; // 从右侧边缘算起的“状态”列左边界
+    inline float s_lastColKeyOffset   = 156.0f; // 从右侧边缘算起的“按键”列左边界
+    inline float s_lastRowMaxX        = 0.0f;   // 上一帧内容行实际右边界（自动对齐表头与滚动条）
 
     // 快捷键撤销/闪烁/状态提示
     struct HotkeyUndoChange { MapRenderState::Hotkey* target; MapRenderState::Hotkey prevValue; };
@@ -189,13 +190,15 @@ namespace UnifiedSettingsUI {
         bool* boolValue,
         int subOptionCount,
         MapRenderState::Hotkey* hotkeyPtr,
-        float curScale
+        float curScale,
+        const MapRenderState::Hotkey* defaultHotkey = nullptr
     ) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         float availW = ImGui::GetContentRegionAvail().x;
         float rowH = 26.0f * curScale;
         ImVec2 rowMin = ImGui::GetCursorScreenPos();
         ImVec2 rowMax = ImVec2(rowMin.x + availW, rowMin.y + rowH);
+        s_lastRowMaxX = rowMax.x;
 
         float colStateX = rowMax.x - s_lastColStateOffset * curScale;
         float colKeyX   = rowMax.x - s_lastColKeyOffset * curScale;
@@ -203,6 +206,18 @@ namespace UnifiedSettingsUI {
         float toggleH = 14.0f * curScale;
         float toggleX = colStateX + 2.0f * curScale;
         float toggleY = rowMin.y + (rowH - toggleH) * 0.5f;
+
+        bool hasResetBtn = (hotkeyPtr != nullptr && defaultHotkey != nullptr);
+        bool isModifiedFromDefault = hasResetBtn && (*hotkeyPtr != *defaultHotkey);
+        const char* resetLabel = hasResetBtn ? LanguageManager::GetText("HOTKEY_RESET") : "";
+        ImVec2 resetTextSize = hasResetBtn ? ImGui::CalcTextSize(resetLabel) : ImVec2(0.0f, 0.0f);
+        float resetBtnW = hasResetBtn ? std::max(resetTextSize.x + 12.0f * curScale, 36.0f * curScale) : 0.0f;
+        float resetBtnH = 18.0f * curScale;
+        float resetBtnX2 = rowMax.x - 6.0f * curScale;
+        float resetBtnX1 = resetBtnX2 - resetBtnW;
+        float resetBtnY1 = rowMin.y + (rowH - resetBtnH) * 0.5f;
+        float resetBtnY2 = resetBtnY1 + resetBtnH;
+        float keyAreaRight = hasResetBtn ? (resetBtnX1 - 8.0f * curScale) : (rowMax.x - 6.0f * curScale);
 
         bool hasSubs = (subOptionCount > 0);
         bool expanded = hasSubs && IsExpanded(id);
@@ -214,7 +229,11 @@ namespace UnifiedSettingsUI {
                           mouse.y >= rowMin.y && mouse.y <= rowMax.y;
         bool toggleHovered = rowHovered && boolValue != nullptr &&
                              mouse.x >= toggleX - 6.0f * curScale && mouse.x <= toggleX + toggleW + 6.0f * curScale;
-        bool keyHovered = rowHovered && hotkeyPtr != nullptr && mouse.x >= colKeyX - 4.0f * curScale;
+        bool resetHovered = rowHovered && hasResetBtn &&
+                            mouse.x >= resetBtnX1 && mouse.x <= resetBtnX2 &&
+                            mouse.y >= resetBtnY1 && mouse.y <= resetBtnY2;
+        bool keyHovered = rowHovered && hotkeyPtr != nullptr && !resetHovered &&
+                          mouse.x >= colKeyX - 4.0f * curScale && mouse.x <= keyAreaRight + 2.0f * curScale;
 
         bool isListening = (hotkeyPtr != nullptr && MapRenderState::g_listeningHotkey == hotkeyPtr);
         bool isSelected = (s_selectedRowId == id);
@@ -278,12 +297,12 @@ namespace UnifiedSettingsUI {
                 keyCol = Palette::KeyListening();
                 dl->AddRectFilled(
                     ImVec2(colKeyX, rowMin.y + 4.0f * curScale),
-                    ImVec2(rowMax.x - 8.0f * curScale, rowMax.y - 4.0f * curScale),
+                    ImVec2(keyAreaRight, rowMax.y - 4.0f * curScale),
                     IM_COL32(60, 48, 12, 230)
                 );
                 dl->AddRect(
                     ImVec2(colKeyX, rowMin.y + 4.0f * curScale),
-                    ImVec2(rowMax.x - 8.0f * curScale, rowMax.y - 4.0f * curScale),
+                    ImVec2(keyAreaRight, rowMax.y - 4.0f * curScale),
                     Palette::KeyListening(), 0.0f, 0, 1.0f
                 );
             } else if (hotkeyPtr->IsEmpty()) {
@@ -294,7 +313,7 @@ namespace UnifiedSettingsUI {
                 keyCol = Palette::TextBright();
                 ImVec2 ts = ImGui::CalcTextSize(hkText.c_str());
                 float bx1 = colKeyX;
-                float bx2 = std::min(rowMax.x - 6.0f * curScale, bx1 + std::max(ts.x + 10.0f * curScale, 18.0f * curScale));
+                float bx2 = std::min(keyAreaRight, bx1 + std::max(ts.x + 10.0f * curScale, 18.0f * curScale));
                 float by1 = rowMin.y + (rowH - (ts.y + 4.0f * curScale)) * 0.5f;
                 float by2 = by1 + ts.y + 4.0f * curScale;
                 dl->AddRectFilled(ImVec2(bx1, by1), ImVec2(bx2, by2), Palette::KeyBg());
@@ -305,6 +324,27 @@ namespace UnifiedSettingsUI {
             if (!hkText.empty()) {
                 dl->AddText(ImVec2(colKeyX + 2.0f * curScale, textY), keyCol, hkText.c_str());
             }
+
+            // 单行独立重置按钮
+            if (hasResetBtn) {
+                ImU32 bgCol = isModifiedFromDefault
+                    ? (resetHovered ? IM_COL32(72, 92, 128, 235) : IM_COL32(46, 56, 74, 210))
+                    : IM_COL32(34, 38, 46, 120);
+                ImU32 bdCol = isModifiedFromDefault
+                    ? (resetHovered ? Palette::RowHoverBorder() : Palette::KeyBorder())
+                    : IM_COL32(60, 66, 78, 120);
+                ImU32 txCol = isModifiedFromDefault
+                    ? (resetHovered ? Palette::TextBright() : Palette::TextNormal())
+                    : Palette::TextMuted();
+                dl->AddRectFilled(ImVec2(resetBtnX1, resetBtnY1), ImVec2(resetBtnX2, resetBtnY2), bgCol);
+                dl->AddRect(ImVec2(resetBtnX1, resetBtnY1), ImVec2(resetBtnX2, resetBtnY2), bdCol, 0.0f, 0, 1.0f);
+                dl->AddText(
+                    ImVec2(resetBtnX1 + (resetBtnW - resetTextSize.x) * 0.5f,
+                           resetBtnY1 + (resetBtnH - resetTextSize.y) * 0.5f),
+                    txCol,
+                    resetLabel
+                );
+            }
         }
 
         // 交互命中区
@@ -314,8 +354,25 @@ namespace UnifiedSettingsUI {
             bool wasSelected = isSelected;
             s_selectedRowId = id;
             SetDesc(desc);
-            if (keyHovered && hotkeyPtr != nullptr) {
+            if (resetHovered && hasResetBtn) {
+                if (isModifiedFromDefault) {
+                    s_hkUndo.valid = true;
+                    s_hkUndo.changes = { { hotkeyPtr, *hotkeyPtr } };
+                    *hotkeyPtr = *defaultHotkey;
+                    if (MapRenderState::g_listeningHotkey == hotkeyPtr) {
+                        MapRenderState::g_listeningHotkey = nullptr;
+                        MapRenderState::g_listeningModifiers = 0;
+                    }
+                    s_hkStatusText = LanguageManager::GetText("HOTKEY_STATUS_RESET");
+                    s_hkStatusTime = 2.0f;
+                    s_hkStatusColor = ImVec4(0.4f, 0.85f, 0.5f, 1.0f);
+                    LanguageManager::SaveConfig();
+                } else {
+                    SuppressClickSoundThisFrame();
+                }
+            } else if (keyHovered && hotkeyPtr != nullptr) {
                 MapRenderState::g_listeningHotkey = (MapRenderState::g_listeningHotkey == hotkeyPtr) ? nullptr : hotkeyPtr;
+                MapRenderState::g_listeningModifiers = 0;
             } else if (toggleHovered && boolValue != nullptr) {
                 *boolValue = !(*boolValue);
                 toggled = true;
@@ -334,6 +391,7 @@ namespace UnifiedSettingsUI {
             if (hotkeyPtr != &MapRenderState::g_hotkeys.openBigMap) {
                 hotkeyPtr->Clear();
                 MapRenderState::g_listeningHotkey = nullptr;
+                MapRenderState::g_listeningModifiers = 0;
                 LanguageManager::SaveConfig();
             }
         }
@@ -537,6 +595,7 @@ namespace UnifiedSettingsUI {
                     if (CompactCheckbox(LanguageManager::GetText("RENDER_WAYPOINT_BG"), &MapRenderState::renderWaypointBackgrounds, LanguageManager::GetText("RENDER_WAYPOINT_BG"))) LanguageManager::SaveConfig();
                     if (CompactCheckbox(LanguageManager::GetText("DECLUTTER_WAYPOINTS"), &MapRenderState::declutterWaypointLabels, LanguageManager::GetText("DECLUTTER_WAYPOINTS_DESC"))) LanguageManager::SaveConfig();
                     if (CompactCheckbox(LanguageManager::GetText("AUTO_HIDE_LABELS_FAR_ZOOM"), &MapRenderState::autoHideLabelsOnFarZoom, LanguageManager::GetText("AUTO_HIDE_LABELS_FAR_ZOOM_DESC"))) LanguageManager::SaveConfig();
+                    if (CompactCheckbox(LanguageManager::GetText("HIDE_WP_COORDS"), &MapRenderState::hideWaypointCoords, LanguageManager::GetText("HIDE_WP_COORDS_DESC"))) LanguageManager::SaveConfig();
                     if (CompactSliderFloat("bm_wp_scale", LanguageManager::GetText("BIGMAP_WAYPOINT_SCALE"), &MapRenderState::bigMapWaypointScale, 0.5f, 2.5f, 1.0f, "%.2fx", LanguageManager::GetText("BIGMAP_WAYPOINT_SCALE"), curScale)) {
                         LanguageManager::SaveConfig();
                     }
@@ -567,6 +626,9 @@ namespace UnifiedSettingsUI {
                 matchCount++;
                 if (DrawSettingRow("bm_grid", LanguageManager::GetText("SHOW_CHUNK_GRID"), LanguageManager::GetText("SHOW_CHUNK_GRID"),
                     &MapRenderState::showChunkGrid, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (CompactSliderFloat("bm_grid_w", LanguageManager::GetText("CHUNK_GRID_LINE_WIDTH"), &MapRenderState::chunkGridLineWidth, 0.5f, 4.0f, 1.0f, "%.1fpx", LanguageManager::GetText("CHUNK_GRID_LINE_WIDTH"), curScale)) {
                     LanguageManager::SaveConfig();
                 }
             }
@@ -603,6 +665,20 @@ namespace UnifiedSettingsUI {
                         LanguageManager::SaveConfig();
                     }
                     if (CompactSliderFloat("bm_arrow_scale", LanguageManager::GetText("PLAYER_ARROW_SCALE"), &MapRenderState::playerArrowScale, 0.5f, 2.0f, 1.0f, "%.2fx", LanguageManager::GetText("PLAYER_ARROW_SCALE"), curScale)) {
+                        LanguageManager::SaveConfig();
+                    }
+                    const char* markerStyles[3] = {
+                        LanguageManager::GetText("MAIN_ENTITY_AS_ARROW"),
+                        LanguageManager::GetText("MAIN_ENTITY_AS_DOT"),
+                        LanguageManager::GetText("MAIN_ENTITY_AS_CROSSHAIR")
+                    };
+                    int curMarker = std::clamp(MapRenderState::mainEntityAs, 0, 2);
+                    ImGui::SetNextItemWidth(160.0f * curScale);
+                    if (ImGui::Combo(LanguageManager::GetText("MAIN_ENTITY_AS"), &curMarker, markerStyles, 3)) {
+                        MapRenderState::mainEntityAs = curMarker;
+                        LanguageManager::SaveConfig();
+                    }
+                    if (CompactSliderFloat("bm_arrow_opacity", LanguageManager::GetText("PLAYER_ARROW_OPACITY"), &MapRenderState::playerArrowOpacity, 0.15f, 1.0f, 1.0f, "%.2f", LanguageManager::GetText("PLAYER_ARROW_OPACITY"), curScale)) {
                         LanguageManager::SaveConfig();
                     }
                     EndSubOptions(curScale);
@@ -706,6 +782,18 @@ namespace UnifiedSettingsUI {
                 matchCount++;
                 if (DrawSettingRow("sh_glass", LanguageManager::GetText("DISPLAY_STAINED_GLASS"), LanguageManager::GetText("DISPLAY_STAINED_GLASS"),
                     &MapRenderState::displayStainedGlass, 0, nullptr, curScale)) {
+                    MapCacheManager::UnlockAllLoadedChunks();
+                    MapRenderState::forceRescan.store(true);
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("sh_block_trans", LanguageManager::GetText("BLOCK_TRANSPARENCY"), LanguageManager::GetText("BLOCK_TRANSPARENCY_DESC"),
+                    &MapRenderState::blockTransparency, 0, nullptr, curScale)) {
+                    MapCacheManager::UnlockAllLoadedChunks();
+                    MapRenderState::forceRescan.store(true);
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("sh_redstone", LanguageManager::GetText("DISPLAY_REDSTONE"), LanguageManager::GetText("DISPLAY_REDSTONE_DESC"),
+                    &MapRenderState::displayRedstone, 0, nullptr, curScale)) {
                     MapCacheManager::UnlockAllLoadedChunks();
                     MapRenderState::forceRescan.store(true);
                     LanguageManager::SaveConfig();
@@ -887,10 +975,31 @@ namespace UnifiedSettingsUI {
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_DISTANCE"), &MapRenderState::show3DWaypointDistance, LanguageManager::GetText("GUI_3D_DISTANCE"))) LanguageManager::SaveConfig();
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_EDGE_CLAMP"), &MapRenderState::waypoint3DClampToScreen, LanguageManager::GetText("GUI_3D_EDGE_CLAMP_DESC"))) LanguageManager::SaveConfig();
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_DEATHPOINTS"), &MapRenderState::show3DDeathpoints, LanguageManager::GetText("GUI_3D_DEATHPOINTS"))) LanguageManager::SaveConfig();
+                char minDistFmt[64];
+                if (MapRenderState::waypoint3DMinDistance == 0) snprintf(minDistFmt, sizeof(minDistFmt), "%s", LanguageManager::GetText("GUI_3D_MAX_DIST_UNLIMITED"));
+                else snprintf(minDistFmt, sizeof(minDistFmt), "%d m", MapRenderState::waypoint3DMinDistance);
+                if (CompactSliderInt("wp3d_mindist", LanguageManager::GetText("GUI_3D_MIN_DIST"), &MapRenderState::waypoint3DMinDistance, 0, 500, 0, minDistFmt, LanguageManager::GetText("GUI_3D_MIN_DIST"), curScale)) {
+                    LanguageManager::SaveConfig();
+                }
                 char distFmt[64];
                 if (MapRenderState::waypoint3DMaxDistance == 0) snprintf(distFmt, sizeof(distFmt), "%s", LanguageManager::GetText("GUI_3D_MAX_DIST_UNLIMITED"));
                 else snprintf(distFmt, sizeof(distFmt), "%d m", MapRenderState::waypoint3DMaxDistance);
                 if (CompactSliderInt("wp3d_maxdist", LanguageManager::GetText("GUI_3D_MAX_DIST"), &MapRenderState::waypoint3DMaxDistance, 0, 10000, 5000, distFmt, LanguageManager::GetText("GUI_3D_MAX_DIST"), curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                char kmFmt[64];
+                if (MapRenderState::waypointDistanceKmThreshold == 0) snprintf(kmFmt, sizeof(kmFmt), "%s", LanguageManager::GetText("WP_KM_NEVER"));
+                else snprintf(kmFmt, sizeof(kmFmt), "%d m", MapRenderState::waypointDistanceKmThreshold);
+                if (CompactSliderInt("wp_km_thresh", LanguageManager::GetText("WP_DISTANCE_KM_THRESHOLD"), &MapRenderState::waypointDistanceKmThreshold, 0, 10000, 1000, kmFmt, LanguageManager::GetText("WP_DISTANCE_KM_THRESHOLD"), curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (CompactSliderInt("wp_dist_prec", LanguageManager::GetText("WP_DISTANCE_PRECISION"), &MapRenderState::waypointDistancePrecision, 0, 2, 1, "%d", LanguageManager::GetText("WP_DISTANCE_PRECISION"), curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (CompactSliderFloat("wp_map_opacity", LanguageManager::GetText("WP_OPACITY_ON_MAP"), &MapRenderState::waypointOpacityOnMap, 0.15f, 1.0f, 1.0f, "%.2f", LanguageManager::GetText("WP_OPACITY_ON_MAP"), curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (CompactCheckbox(LanguageManager::GetText("WP_CREATE_AT_BOTTOM"), &MapRenderState::waypointCreateAtBottom, LanguageManager::GetText("WP_CREATE_AT_BOTTOM"))) {
                     LanguageManager::SaveConfig();
                 }
                 if (CompactSliderFloat("wp3d_scale", LanguageManager::GetText("GUI_3D_SCALE"), &MapRenderState::waypoint3DScale, 0.5f, 2.0f, 1.0f, "%.2fx", LanguageManager::GetText("GUI_3D_SCALE"), curScale)) {
@@ -911,12 +1020,13 @@ namespace UnifiedSettingsUI {
         bool mDouble = MatchSettingFilter(f, { LanguageManager::GetText("MINIMAP_DOUBLE_MIN_ZOOM"), LanguageManager::GetText("MINIMAP_DOUBLE_MIN_ZOOM_DESC"), "zoom", "double", "变焦" });
         bool mTrans  = MatchSettingFilter(f, { LanguageManager::GetText("TRANSPARENT_MINIMAP_BG"), LanguageManager::GetText("TRANSPARENT_MINIMAP_BG_DESC"), "transparent", "透明" });
         bool mSlime  = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_SLIME_CHUNKS"), LanguageManager::GetText("SHOW_SLIME_CHUNKS_DESC"), "slime", "史莱姆" });
+        bool mLightOv = MatchSettingFilter(f, { LanguageManager::GetText("LIGHT_OVERLAY"), LanguageManager::GetText("LIGHT_OVERLAY_DESC"), "light", "overlay", "光照", "防刷怪", "刷怪" });
         bool mWp     = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_WAYPOINTS_MINIMAP"), "waypoint", "路径点" });
         bool mDraw   = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_DRAWINGS_MINIMAP"), LanguageManager::GetText("SHOW_DRAWINGS_MINIMAP_DESC"), "drawing", "涂鸦" });
         bool mRadar  = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_RADAR"), "radar", "雷达" });
         bool mComp   = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_COMPASS"), LanguageManager::GetText("COMPASS_SCALE"), "compass", "指南针" });
 
-        if (mShow || mSquare || mRot || mDouble || mTrans || mSlime || mWp || mDraw || mRadar || mComp) {
+        if (mShow || mSquare || mRot || mDouble || mTrans || mSlime || mLightOv || mWp || mDraw || mRadar || mComp) {
             DrawGroupHeader(LanguageManager::GetText("MINIMAP_DISPLAY_SETTINGS"), curScale);
 
             if (mShow) {
@@ -961,6 +1071,52 @@ namespace UnifiedSettingsUI {
                     LanguageManager::SaveConfig();
                 }
             }
+            if (mLightOv) {
+                matchCount++;
+                if (DrawSettingRow("mm_light_ov", LanguageManager::GetText("LIGHT_OVERLAY"), LanguageManager::GetText("LIGHT_OVERLAY_DESC"),
+                    &MapRenderState::lightOverlayEnabled, 4, &MapRenderState::g_hotkeys.toggleLightOverlay, curScale)) {
+                    g_mapDataUpdated.store(true);
+                    MapCacheManager::MarkAllLoadedRegionsDirty();
+                    LanguageManager::SaveConfig();
+                }
+                if (IsExpanded("mm_light_ov") || hasS) {
+                    BeginSubOptions("mm_light_ov_sub", curScale);
+                    bool changed = false;
+                    const char* loTypes[] = {
+                        LanguageManager::GetText("LIGHT_OVERLAY_TYPE_BLOCK"),
+                        LanguageManager::GetText("LIGHT_OVERLAY_TYPE_SKY"),
+                        LanguageManager::GetText("LIGHT_OVERLAY_TYPE_MAX"),
+                        LanguageManager::GetText("LIGHT_OVERLAY_TYPE_BOTH")
+                    };
+                    ImGui::SetNextItemWidth(160.0f * curScale);
+                    if (ImGui::Combo(LanguageManager::GetText("LIGHT_OVERLAY_TYPE"), &MapRenderState::lightOverlayType, loTypes, 4)) {
+                        changed = true;
+                    }
+                    ImGui::SetNextItemWidth(160.0f * curScale);
+                    if (ImGui::SliderInt(LanguageManager::GetText("LIGHT_OVERLAY_MIN_LIGHT"), &MapRenderState::lightOverlayMinLight, 0, 15)) {
+                        if (MapRenderState::lightOverlayMinLight > MapRenderState::lightOverlayMaxLight) {
+                            MapRenderState::lightOverlayMaxLight = MapRenderState::lightOverlayMinLight;
+                        }
+                        changed = true;
+                    }
+                    ImGui::SetNextItemWidth(160.0f * curScale);
+                    if (ImGui::SliderInt(LanguageManager::GetText("LIGHT_OVERLAY_MAX_LIGHT"), &MapRenderState::lightOverlayMaxLight, 0, 15)) {
+                        if (MapRenderState::lightOverlayMaxLight < MapRenderState::lightOverlayMinLight) {
+                            MapRenderState::lightOverlayMinLight = MapRenderState::lightOverlayMaxLight;
+                        }
+                        changed = true;
+                    }
+                    if (ImGui::ColorEdit4(LanguageManager::GetText("LIGHT_OVERLAY_COLOR"), MapRenderState::lightOverlayColor, ImGuiColorEditFlags_AlphaBar)) {
+                        changed = true;
+                    }
+                    if (changed) {
+                        g_mapDataUpdated.store(true);
+                        MapCacheManager::MarkAllLoadedRegionsDirty();
+                        LanguageManager::SaveConfig();
+                    }
+                    EndSubOptions(curScale);
+                }
+            }
             if (mWp) {
                 matchCount++;
                 if (DrawSettingRow("mm_wp", LanguageManager::GetText("SHOW_WAYPOINTS_MINIMAP"), LanguageManager::GetText("SHOW_WAYPOINTS_MINIMAP"),
@@ -996,6 +1152,10 @@ namespace UnifiedSettingsUI {
                     if (CompactSliderFloat("mm_r_depth", LanguageManager::GetText("RADAR_DEPTH_START"), &MapRenderState::radarDepthFadeStart, 1.0f, 30.0f, 1.5f, "%.1f", LanguageManager::GetText("RADAR_DEPTH_START"), curScale)) LanguageManager::SaveConfig();
                     if (CompactCheckbox(LanguageManager::GetText("ALWAYS_SHOW_NAMETAGS"), &MapRenderState::alwaysShowNametags, LanguageManager::GetText("ALWAYS_SHOW_NAMETAGS"))) LanguageManager::SaveConfig();
                     if (CompactCheckbox(LanguageManager::GetText("RADAR_HIGHLIGHT_TAMED"), &MapRenderState::radarHighlightTamed, LanguageManager::GetText("RADAR_HIGHLIGHT_TAMED"))) LanguageManager::SaveConfig();
+                    if (CompactCheckbox(LanguageManager::GetText("REVERSE_ENTITY_RADAR"), &MapRenderState::reverseEntityRadar, LanguageManager::GetText("REVERSE_ENTITY_RADAR"))) LanguageManager::SaveConfig();
+                    if (CompactCheckbox(LanguageManager::GetText("ENTITY_ICON_NAME_FALLBACK"), &MapRenderState::entityIconNameFallback, LanguageManager::GetText("ENTITY_ICON_NAME_FALLBACK"))) LanguageManager::SaveConfig();
+                    if (CompactCheckbox(LanguageManager::GetText("RADAR_ITEM_FRAMES"), &MapRenderState::radarItemFrames, LanguageManager::GetText("RADAR_ITEM_FRAMES"))) LanguageManager::SaveConfig();
+                    if (ImGui::ColorEdit4(LanguageManager::GetText("UNTAMED_COLOR"), MapRenderState::untamedColor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar)) LanguageManager::SaveConfig();
                     char limitBuf[64];
                     if (MapRenderState::entityHeightLimit == 0) snprintf(limitBuf, sizeof(limitBuf), "%s", LanguageManager::GetText("ENTITY_HEIGHT_LIMIT_UNLIMITED"));
                     else snprintf(limitBuf, sizeof(limitBuf), "%d", MapRenderState::entityHeightLimit);
@@ -1019,6 +1179,57 @@ namespace UnifiedSettingsUI {
                     ImGui::SetNextItemWidth(220.0f * curScale);
                     if (InputTextWithIME("##RadarFilterExcU", MapRenderState::radarFilterExclude, sizeof(MapRenderState::radarFilterExclude), LanguageManager::GetText("RADAR_FILTER_EXCLUDE_HINT"))) LanguageManager::SaveConfig();
                     ImGui::SameLine(); ImGui::Text("%s", LanguageManager::GetText("RADAR_FILTER_EXCLUDE"));
+
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::Text("%s", LanguageManager::GetText("RADAR_CUSTOM_CATS"));
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(LanguageManager::GetText("RADAR_CUSTOM_CAT_ADD"))) {
+                        MapRenderState::CustomRadarCategory newCat;
+                        snprintf(newCat.name, sizeof(newCat.name), "Rule %zu", MapRenderState::customRadarCategories.size() + 1);
+                        MapRenderState::customRadarCategories.push_back(newCat);
+                        LanguageManager::SaveConfig();
+                    }
+                    bool catChanged = false;
+                    int removeIdx = -1;
+                    int moveUpIdx = -1;
+                    int moveDownIdx = -1;
+                    for (size_t ci = 0; ci < MapRenderState::customRadarCategories.size(); ++ci) {
+                        auto& cat = MapRenderState::customRadarCategories[ci];
+                        ImGui::PushID(static_cast<int>(ci));
+                        if (ImGui::Checkbox("##en", &cat.enabled)) catChanged = true;
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(95.0f * curScale);
+                        if (InputTextWithIME("##nm", cat.name, sizeof(cat.name), "Name")) catChanged = true;
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(145.0f * curScale);
+                        if (InputTextWithIME("##pt", cat.patterns, sizeof(cat.patterns), "*creeper*, *warden*")) catChanged = true;
+                        ImGui::SameLine();
+                        if (ImGui::ColorEdit4("##dc", cat.dotColor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar)) catChanged = true;
+                        ImGui::SameLine();
+                        if (ImGui::Checkbox(LanguageManager::GetText("RADAR_CAT_ICON"), &cat.showIcon)) catChanged = true;
+                        ImGui::SameLine();
+                        if (ImGui::Checkbox(LanguageManager::GetText("RADAR_CAT_NAME"), &cat.showName)) catChanged = true;
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("^") && ci > 0) moveUpIdx = static_cast<int>(ci);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("v") && ci + 1 < MapRenderState::customRadarCategories.size()) moveDownIdx = static_cast<int>(ci);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("X")) removeIdx = static_cast<int>(ci);
+                        ImGui::PopID();
+                    }
+                    if (moveUpIdx > 0) {
+                        std::swap(MapRenderState::customRadarCategories[moveUpIdx], MapRenderState::customRadarCategories[moveUpIdx - 1]);
+                        catChanged = true;
+                    } else if (moveDownIdx >= 0 && moveDownIdx + 1 < (int)MapRenderState::customRadarCategories.size()) {
+                        std::swap(MapRenderState::customRadarCategories[moveDownIdx], MapRenderState::customRadarCategories[moveDownIdx + 1]);
+                        catChanged = true;
+                    } else if (removeIdx >= 0) {
+                        MapRenderState::customRadarCategories.erase(MapRenderState::customRadarCategories.begin() + removeIdx);
+                        catChanged = true;
+                    }
+                    if (catChanged) LanguageManager::SaveConfig();
+
                     EndSubOptions(curScale);
                 }
             }
@@ -1047,6 +1258,9 @@ namespace UnifiedSettingsUI {
                 nullptr, 3, nullptr, curScale);
             if (IsExpanded("mm_frame_style") || hasS) {
                 BeginSubOptions("mm_frame_style_sub", curScale);
+                if (CompactSliderFloat("mm_opacity", LanguageManager::GetText("MINIMAP_OPACITY"), &MapRenderState::miniMapOpacity, 0.15f, 1.0f, 1.0f, "%.2f", LanguageManager::GetText("MINIMAP_OPACITY_DESC"), curScale)) {
+                    LanguageManager::SaveConfig();
+                }
                 const char* frameStyleNames[4] = {
                     LanguageManager::GetText("FRAME_STYLE_DEFAULT"), LanguageManager::GetText("FRAME_STYLE_COLORED_THICK"),
                     LanguageManager::GetText("FRAME_STYLE_COLORED_THIN"), LanguageManager::GetText("FRAME_STYLE_NONE")
@@ -1069,6 +1283,12 @@ namespace UnifiedSettingsUI {
                     MapRenderState::compassLocation = curLoc;
                     LanguageManager::SaveConfig();
                 }
+                if (CompactCheckbox(LanguageManager::GetText("COMPASS_OVER_WAYPOINTS"), &MapRenderState::compassOverWaypoints, LanguageManager::GetText("COMPASS_OVER_WAYPOINTS"))) {
+                    LanguageManager::SaveConfig();
+                }
+                if (ImGui::ColorEdit4(LanguageManager::GetText("COMPASS_SHADOW_COLOR"), MapRenderState::compassShadowColor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar)) {
+                    LanguageManager::SaveConfig();
+                }
                 const char* northColorNames[3] = {
                     LanguageManager::GetText("NORTH_COLOR_CLASSIC_RED"), LanguageManager::GetText("NORTH_COLOR_FOLLOW_FRAME"), LanguageManager::GetText("NORTH_COLOR_CUSTOM")
                 };
@@ -1087,6 +1307,14 @@ namespace UnifiedSettingsUI {
             }
             if (DrawSettingRow("mm_keep_rot", LanguageManager::GetText("KEEP_ENLARGED_ROTATION"), LanguageManager::GetText("KEEP_ENLARGED_ROTATION_DESC"),
                 &MapRenderState::keepEnlargedMinimapRotation, 0, nullptr, curScale)) {
+                LanguageManager::SaveConfig();
+            }
+            if (DrawSettingRow("mm_center_enlarged", LanguageManager::GetText("CENTERED_ENLARGED"), LanguageManager::GetText("CENTERED_ENLARGED_DESC"),
+                &MapRenderState::centeredEnlarged, 0, nullptr, curScale)) {
+                LanguageManager::SaveConfig();
+            }
+            if (DrawSettingRow("mm_zoomout_enlarged", LanguageManager::GetText("ZOOMED_OUT_ENLARGED"), LanguageManager::GetText("ZOOMED_OUT_ENLARGED_DESC"),
+                &MapRenderState::zoomedOutEnlarged, 0, nullptr, curScale)) {
                 LanguageManager::SaveConfig();
             }
         }
@@ -1121,6 +1349,23 @@ namespace UnifiedSettingsUI {
                 &MapRenderState::infoShowLight, 0, nullptr, curScale)) LanguageManager::SaveConfig();
             if (DrawSettingRow("mm_info_chunk", LanguageManager::GetText("INFO_SHOW_CHUNK_COORDS"), LanguageManager::GetText("INFO_SHOW_CHUNK_COORDS"),
                 &MapRenderState::infoShowChunkCoords, 0, nullptr, curScale)) LanguageManager::SaveConfig();
+            if (DrawSettingRow("mm_info_dim", LanguageManager::GetText("INFO_SHOW_DIMENSION"), LanguageManager::GetText("INFO_SHOW_DIMENSION"),
+                &MapRenderState::infoShowDimension, 0, nullptr, curScale)) LanguageManager::SaveConfig();
+            if (DrawSettingRow("mm_hide_under_screen", LanguageManager::GetText("HIDE_MINIMAP_UNDER_SCREEN"), LanguageManager::GetText("HIDE_MINIMAP_UNDER_SCREEN_DESC"),
+                &MapRenderState::hideMinimapUnderScreen, 0, nullptr, curScale)) LanguageManager::SaveConfig();
+            {
+                const char* alignNames[3] = {
+                    LanguageManager::GetText("TEXT_ALIGN_LEFT"),
+                    LanguageManager::GetText("TEXT_ALIGN_CENTER"),
+                    LanguageManager::GetText("TEXT_ALIGN_RIGHT")
+                };
+                int curAlign = std::clamp(MapRenderState::minimapTextAlign, 0, 2);
+                ImGui::SetNextItemWidth(160.0f * curScale);
+                if (ImGui::Combo(LanguageManager::GetText("MINIMAP_TEXT_ALIGN"), &curAlign, alignNames, 3)) {
+                    MapRenderState::minimapTextAlign = curAlign;
+                    LanguageManager::SaveConfig();
+                }
+            }
         }
 
         // --- 探索与 HUD 避让 ---
@@ -1245,6 +1490,9 @@ namespace UnifiedSettingsUI {
                 LanguageManager::SaveConfig();
             }
             if (CompactSliderInt("cave_depth", LanguageManager::GetText("CAVE_DEPTH"), &MapRenderState::g_caveDepth, 1, 64, 30, "%d", LanguageManager::GetText("CAVE_DEPTH_DESC"), curScale)) {
+                LanguageManager::SaveConfig();
+            }
+            if (CompactSliderFloat("cave_zoom", LanguageManager::GetText("CAVE_ZOOM"), &MapRenderState::caveZoom, 1.0f, 3.0f, 1.0f, "%.2fx", LanguageManager::GetText("CAVE_ZOOM_DESC"), curScale)) {
                 LanguageManager::SaveConfig();
             }
             if (MapRenderState::g_caveModeActive) {
@@ -1475,12 +1723,34 @@ namespace UnifiedSettingsUI {
         const char* f = s_searchBuf;
         bool mScale = MatchSettingFilter(f, { LanguageManager::GetText("GLOBAL_UI_SCALE"), "scale", "ui", "缩放" });
         bool mLang  = MatchSettingFilter(f, { LanguageManager::GetText("LANG_SELECT"), "language", "lang", "语言" });
+        bool mTpCmd = MatchSettingFilter(f, { LanguageManager::GetText("TELEPORT_COMMAND_TEMPLATE"), "teleport", "command", "tp", "传送", "命令" });
         bool mFont  = MatchSettingFilter(f, { SafeLang("UI_FONT_SELECT", "UI Font"), SafeLang("UI_FONT_DESC", "Select UI font"), "font", "pixel", "minecraft", "字体", "像素" });
         bool mForceUnicode = MatchSettingFilter(f, { SafeLang("UI_FORCE_UNICODE", "Force Unicode Font"), SafeLang("UI_FORCE_UNICODE_DESC", "Force English and ASCII characters to use GNU Unifont."), "unicode", "unifont", "mojang", "强制", "英文" });
         bool mClickSound = MatchSettingFilter(f, { SafeLang("UI_CLICK_SOUND", "UI Click Sound"), SafeLang("UI_CLICK_SOUND_DESC", "Play vanilla click sound when interacting with UI controls"), "sound", "click", "audio", "音效", "点击", "嗒" });
 
-        if (mScale || mLang || mFont || mForceUnicode || mClickSound) {
+        if (mScale || mLang || mTpCmd || mFont || mForceUnicode || mClickSound) {
             DrawGroupHeader(SafeLang("SETTINGS_TAB_GENERAL", "General"), curScale);
+
+            if (mTpCmd) {
+                matchCount++;
+                ImGui::SetNextItemWidth(260.0f * curScale);
+                if (InputTextWithIME("##TpCmdTemplate", MapRenderState::teleportDefaultCommand, sizeof(MapRenderState::teleportDefaultCommand), "/tp @s {x} {y} {z}")) {
+                    LanguageManager::SaveConfig();
+                }
+                ImGui::SameLine();
+                ImGui::Text("%s", LanguageManager::GetText("TELEPORT_COMMAND_TEMPLATE"));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", LanguageManager::GetText("TELEPORT_COMMAND_TEMPLATE_DESC"));
+                }
+                if (CompactCheckbox(LanguageManager::GetText("PARTIAL_Y_TELEPORT"), &MapRenderState::partialYTeleportation, LanguageManager::GetText("PARTIAL_Y_TELEPORT_DESC"))) {
+                    LanguageManager::SaveConfig();
+                }
+                if (MapRenderState::partialYTeleportation) {
+                    if (CompactSliderFloat("tp_y_offset", LanguageManager::GetText("PARTIAL_Y_OFFSET"), &MapRenderState::partialYOffset, -10.0f, 10.0f, 0.0f, "%.1f", LanguageManager::GetText("PARTIAL_Y_OFFSET"), curScale)) {
+                        LanguageManager::SaveConfig();
+                    }
+                }
+            }
 
             if (mScale) {
                 matchCount++;
@@ -1657,6 +1927,7 @@ namespace UnifiedSettingsUI {
             { "hk_center",     "HOTKEY_CENTER_CAMERA",           &MapRenderState::g_hotkeys.centerCamera,            defaults.centerCamera,            true  },
             { "hk_export",     "HOTKEY_SELECT_EXPORT_AREA",      &MapRenderState::g_hotkeys.selectExportArea,        defaults.selectExportArea,        true  },
             { "hk_slime",      "HOTKEY_TOGGLE_SLIME_CHUNKS",     &MapRenderState::g_hotkeys.toggleSlimeChunks,       defaults.toggleSlimeChunks,       true  },
+            { "hk_light_ov",   "HOTKEY_TOGGLE_LIGHT_OVERLAY",    &MapRenderState::g_hotkeys.toggleLightOverlay,      defaults.toggleLightOverlay,      true  },
             { "hk_wpset",      "HOTKEY_SWITCH_WAYPOINT_SET",     &MapRenderState::g_hotkeys.switchWaypointSet,       defaults.switchWaypointSet,       true  },
             { "hk_hw",         "HOTKEY_TOGGLE_HIGHWAYS",         &MapRenderState::g_hotkeys.toggleHighways,          defaults.toggleHighways,          true  },
             { "hk_anarchy",    "HOTKEY_TOGGLE_ANARCHY_SETTINGS", &MapRenderState::g_hotkeys.toggleAnarchySettings,   defaults.toggleAnarchySettings,   true  },
@@ -1699,7 +1970,7 @@ namespace UnifiedSettingsUI {
             std::string kn = GetHotkeyName(*item.ptr);
             if (!MatchSettingFilter(s_searchBuf, { name, item.langKey, kn.c_str() })) continue;
             matchCount++;
-            DrawSettingRow(item.id, name, hint, nullptr, 0, item.ptr, curScale);
+            DrawSettingRow(item.id, name, hint, nullptr, 0, item.ptr, curScale, &item.def);
         }
     }
 
@@ -1871,9 +2142,12 @@ namespace UnifiedSettingsUI {
                 dl->AddLine(ImVec2(chMin.x, chMax.y), ImVec2(chMax.x, chMax.y), Palette::BorderInner(), 1.0f);
 
                 float chTextY = chMin.y + (colHdrH - ImGui::GetTextLineHeight()) * 0.5f;
+                float alignRightX = (s_lastRowMaxX > chMin.x + 120.0f * curScale && s_lastRowMaxX <= chMax.x)
+                    ? s_lastRowMaxX
+                    : (chMax.x - 4.0f * curScale);
                 dl->AddText(ImVec2(chMin.x + 12.0f * curScale, chTextY), Palette::TextMuted(), SafeLang("SETTINGS_COL_FEATURE", "Feature"));
-                dl->AddText(ImVec2(chMax.x - s_lastColStateOffset * curScale, chTextY), Palette::TextMuted(), SafeLang("SETTINGS_COL_STATE", "State"));
-                dl->AddText(ImVec2(chMax.x - s_lastColKeyOffset * curScale, chTextY), Palette::TextMuted(), SafeLang("SETTINGS_COL_KEY", "Key"));
+                dl->AddText(ImVec2(alignRightX - s_lastColStateOffset * curScale, chTextY), Palette::TextMuted(), SafeLang("SETTINGS_COL_STATE", "State"));
+                dl->AddText(ImVec2(alignRightX - s_lastColKeyOffset * curScale, chTextY), Palette::TextMuted(), SafeLang("SETTINGS_COL_KEY", "Key"));
 
                 // 居中“全部重置”按钮 (高度随字体行高自适应，避免底部裁剪)
                 const char* resetAllText = SafeLang("RESET_ALL_SETTINGS", "Reset All");

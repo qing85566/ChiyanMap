@@ -751,6 +751,7 @@ inline bool ShouldSkipTopBlock(std::string_view name) noexcept {
     if (IsGroundFoliageToSkip(name)) return true;
     if (BlockColorMap::IsInvisibleOrTechnicalOverlay(name)) return true;
     if (!MapRenderState::loadFlowers && BlockColorMap::IsFlowerBlock(name)) return true;
+    if (!MapRenderState::displayRedstone && BlockColorMap::IsRedstoneBlock(name)) return true;
     if (!MapRenderState::displayStainedGlass && BlockColorMap::IsGlassOrStainedGlassBlock(name)) return true;
     return false;
 }
@@ -1157,7 +1158,7 @@ void RunScanWorker() {
                             } else if (IsWaterBlock(blockName)) {
                                 ++waterDepth;
                                 --floorY;
-                            } else if (BlockColorMap::GetTranslucentOverlayColor(blockName, ovCol, ovAlpha)) {
+                            } else if (MapRenderState::blockTransparency && BlockColorMap::GetTranslucentOverlayColor(blockName, ovCol, ovAlpha)) {
                                 ovCol.a = ovAlpha;
                                 if (blockName != lastOverlayName && overlayCount < 8) {
                                     overlays[overlayCount++] = { ovCol };

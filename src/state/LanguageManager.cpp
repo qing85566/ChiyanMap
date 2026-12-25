@@ -1452,6 +1452,13 @@ namespace LanguageManager {
                 MapRenderState::bigMapCloseDrawerAfterHop = j.value("bigMapCloseDrawerAfterHop", false);
                 MapRenderState::bigMapFollowPlayer = j.value("bigMapFollowPlayer", true);
                 MapRenderState::closeBigMapAfterTeleport = j.value("closeBigMapAfterTeleport", true);
+                {
+                    std::string tpCmd = j.value("teleportDefaultCommand", "/tp @s {x} {y} {z}");
+                    if (tpCmd.empty()) tpCmd = "/tp @s {x} {y} {z}";
+                    strncpy_s(MapRenderState::teleportDefaultCommand, tpCmd.c_str(), sizeof(MapRenderState::teleportDefaultCommand) - 1);
+                }
+                MapRenderState::partialYTeleportation = j.value("partialYTeleportation", false);
+                MapRenderState::partialYOffset = std::clamp(j.value("partialYOffset", 0.0f), -10.0f, 10.0f);
                 MapRenderState::infoShowCoords = j.value("infoShowCoords", true);
                 MapRenderState::infoShowNetherCoords = j.value("infoShowNetherCoords", false);
                 MapRenderState::infoShowFacing = j.value("infoShowFacing", false);
@@ -1461,6 +1468,10 @@ namespace LanguageManager {
                 MapRenderState::infoShowTime = j.value("infoShowTime", false);
                 MapRenderState::infoShowLight = j.value("infoShowLight", false);
                 MapRenderState::infoShowChunkCoords = j.value("infoShowChunkCoords", false);
+                MapRenderState::infoShowDimension = j.value("infoShowDimension", false);
+                MapRenderState::minimapTextAlign = std::clamp(j.value("minimapTextAlign", 1), 0, 2);
+                MapRenderState::hideMinimapUnderScreen = j.value("hideMinimapUnderScreen", true);
+                MapRenderState::waypointSortReversed = j.value("waypointSortReversed", false);
                 MapRenderState::infoShowBackground = j.value("infoShowBackground", true);
                 MapRenderState::alwaysShowNametags = j.value("alwaysShowNametags", true);
                 MapRenderState::radarHeightIndicators = j.value("radarHeightIndicators", true);
@@ -1494,6 +1505,8 @@ namespace LanguageManager {
                 MapRenderState::biomeColorsInVanilla = j.value("biomeColorsInVanilla", true);
                 MapRenderState::mapLighting = j.value("mapLighting", true);
                 MapRenderState::displayStainedGlass = j.value("displayStainedGlass", true);
+                MapRenderState::displayRedstone = j.value("displayRedstone", true);
+                MapRenderState::blockTransparency = j.value("blockTransparency", true);
                 MapRenderState::loadFlowers = j.value("loadFlowers", true);
                 MapRenderState::showKelpOnMap = j.value("showKelpOnMap", true);
                 MapRenderState::uiFontMode = std::clamp(j.value("uiFontMode", 0), 0, 1);
@@ -1509,6 +1522,8 @@ namespace LanguageManager {
                 MapRenderState::g_maxLoadedRegions = std::clamp(j.value("maxLoadedRegions", 512), 64, 4096);
                 MapRenderState::showFootsteps = j.value("showFootsteps", false);
                 MapRenderState::playerArrowColor = j.value("playerArrowColor", 0);
+                MapRenderState::mainEntityAs = std::clamp(j.value("mainEntityAs", 0), 0, 2);
+                MapRenderState::playerArrowOpacity = std::clamp(j.value("playerArrowOpacity", 1.0f), 0.15f, 1.0f);
                 MapRenderState::showZoomButtons = j.value("showZoomButtons", true);
                 MapRenderState::radarShowPlayers = j.value("radarShowPlayers", true);
                 MapRenderState::radarShowHostile = j.value("radarShowHostile", true);
@@ -1521,6 +1536,24 @@ namespace LanguageManager {
                 strncpy_s(MapRenderState::radarFilterInclude, rInc.c_str(), sizeof(MapRenderState::radarFilterInclude) - 1);
                 std::string rExc = j.value("radarFilterExclude", "");
                 strncpy_s(MapRenderState::radarFilterExclude, rExc.c_str(), sizeof(MapRenderState::radarFilterExclude) - 1);
+                MapRenderState::customRadarCategories.clear();
+                if (j.contains("customRadarCategories") && j["customRadarCategories"].is_array()) {
+                    for (const auto& item : j["customRadarCategories"]) {
+                        if (!item.is_object()) continue;
+                        MapRenderState::CustomRadarCategory cat;
+                        std::string cname = item.value("name", "Category");
+                        std::string cpats = item.value("patterns", "");
+                        strncpy_s(cat.name, cname.c_str(), sizeof(cat.name) - 1);
+                        strncpy_s(cat.patterns, cpats.c_str(), sizeof(cat.patterns) - 1);
+                        cat.enabled = item.value("enabled", true);
+                        cat.showIcon = item.value("showIcon", true);
+                        cat.showName = item.value("showName", true);
+                        if (item.contains("dotColor") && item["dotColor"].is_array() && item["dotColor"].size() == 4) {
+                            for (int c = 0; c < 4; ++c) cat.dotColor[c] = item["dotColor"][c].get<float>();
+                        }
+                        MapRenderState::customRadarCategories.push_back(cat);
+                    }
+                }
                 MapRenderState::bigMapWaypointScale = std::clamp(j.value("bigMapWaypointScale", 1.0f), 0.5f, 2.5f);
                 MapRenderState::minZoomForLocalWaypoints = std::clamp(j.value("minZoomForLocalWaypoints", 0.0f), 0.0f, 2.0f);
                 MapRenderState::renderWaypointBackgrounds = j.value("renderWaypointBackgrounds", true);
@@ -1531,9 +1564,17 @@ namespace LanguageManager {
                 MapRenderState::showCompass = j.value("showCompass", true);
                 MapRenderState::compassScale = std::clamp(j.value("compassScale", 1.0f), 0.8f, 2.0f);
                 MapRenderState::playerArrowScale = std::clamp(j.value("playerArrowScale", 1.0f), 0.5f, 2.0f);
+                MapRenderState::miniMapOpacity = std::clamp(j.value("miniMapOpacity", 1.0f), 0.15f, 1.0f);
                 MapRenderState::timeFormat24h = j.value("timeFormat24h", true);
                 MapRenderState::showWaypointDistance = j.value("showWaypointDistance", false);
                 MapRenderState::showSlimeChunks = j.value("showSlimeChunks", false);
+                MapRenderState::lightOverlayEnabled = j.value("lightOverlayEnabled", false);
+                MapRenderState::lightOverlayType = std::clamp(j.value("lightOverlayType", 0), 0, 3);
+                MapRenderState::lightOverlayMinLight = std::clamp(j.value("lightOverlayMinLight", 0), 0, 15);
+                MapRenderState::lightOverlayMaxLight = std::clamp(j.value("lightOverlayMaxLight", 0), 0, 15);
+                if (j.contains("lightOverlayColor") && j["lightOverlayColor"].is_array() && j["lightOverlayColor"].size() == 4) {
+                    for (int c = 0; c < 4; ++c) MapRenderState::lightOverlayColor[c] = j["lightOverlayColor"][c].get<float>();
+                }
                 MapRenderState::pushboxBossHealth = std::clamp(j.value("pushboxBossHealth", 1), 0, 2);
                 MapRenderState::pushboxPotionEffects = std::clamp(j.value("pushboxPotionEffects", 1), 0, 2);
                 MapRenderState::miniMapFrameStyle = std::clamp(j.value("miniMapFrameStyle", 0), 0, 3);
@@ -1545,8 +1586,28 @@ namespace LanguageManager {
                 if (j.contains("northCompassCustomColor") && j["northCompassCustomColor"].is_array() && j["northCompassCustomColor"].size() == 4) {
                     for (int c = 0; c < 4; ++c) MapRenderState::northCompassCustomColor[c] = j["northCompassCustomColor"][c].get<float>();
                 }
+                MapRenderState::compassOverWaypoints = j.value("compassOverWaypoints", true);
+                if (j.contains("compassShadowColor") && j["compassShadowColor"].is_array() && j["compassShadowColor"].size() == 4) {
+                    for (int c = 0; c < 4; ++c) MapRenderState::compassShadowColor[c] = j["compassShadowColor"][c].get<float>();
+                }
+                MapRenderState::chunkGridLineWidth = std::clamp(j.value("chunkGridLineWidth", 1.0f), 0.5f, 4.0f);
+                MapRenderState::reverseEntityRadar = j.value("reverseEntityRadar", false);
+                MapRenderState::entityIconNameFallback = j.value("entityIconNameFallback", false);
+                MapRenderState::radarItemFrames = j.value("radarItemFrames", false);
+                if (j.contains("untamedColor") && j["untamedColor"].is_array() && j["untamedColor"].size() == 4) {
+                    for (int c = 0; c < 4; ++c) MapRenderState::untamedColor[c] = j["untamedColor"][c].get<float>();
+                }
+                MapRenderState::waypoint3DMinDistance = std::clamp(j.value("waypoint3DMinDistance", 0), 0, 500);
+                MapRenderState::waypointDistanceKmThreshold = std::clamp(j.value("waypointDistanceKmThreshold", 1000), 0, 10000);
+                MapRenderState::waypointDistancePrecision = std::clamp(j.value("waypointDistancePrecision", 1), 0, 2);
+                MapRenderState::waypointOpacityOnMap = std::clamp(j.value("waypointOpacityOnMap", 1.0f), 0.15f, 1.0f);
+                MapRenderState::waypointCreateAtBottom = j.value("waypointCreateAtBottom", false);
                 MapRenderState::keepEnlargedMinimapRotation = j.value("keepEnlargedMinimapRotation", false);
+                MapRenderState::centeredEnlarged = j.value("centeredEnlarged", false);
+                MapRenderState::zoomedOutEnlarged = j.value("zoomedOutEnlarged", true);
+                MapRenderState::caveZoom = std::clamp(j.value("caveZoom", 1.0f), 1.0f, 3.0f);
                 MapRenderState::onlyShowCurrentWaypointSet = j.value("onlyShowCurrentWaypointSet", false);
+                MapRenderState::hideWaypointCoords = j.value("hideWaypointCoords", false);
                 MapRenderState::currentWaypointSet = j.value("currentWaypointSet", "gui.chiyan_default");
                 if (MapRenderState::currentWaypointSet.empty() || MapRenderState::currentWaypointSet.find("_default") != std::string::npos) {
                     MapRenderState::currentWaypointSet = "gui.chiyan_default";
@@ -1702,6 +1763,7 @@ namespace LanguageManager {
                     MapRenderState::g_hotkeys.centerCamera    = loadHk("centerCamera", def.centerCamera);
                     MapRenderState::g_hotkeys.selectExportArea= loadHk("selectExportArea", def.selectExportArea);
                     MapRenderState::g_hotkeys.toggleSlimeChunks = loadHk("toggleSlimeChunks", def.toggleSlimeChunks);
+                    MapRenderState::g_hotkeys.toggleLightOverlay = loadHk("toggleLightOverlay", def.toggleLightOverlay);
                     MapRenderState::g_hotkeys.switchWaypointSet = loadHk("switchWaypointSet", def.switchWaypointSet);
                     MapRenderState::g_hotkeys.toggleHighways    = loadHk("toggleHighways", def.toggleHighways);
                     MapRenderState::g_hotkeys.toggleAnarchySettings = loadHk("toggleAnarchySettings", def.toggleAnarchySettings);
@@ -1801,6 +1863,9 @@ namespace LanguageManager {
         j["bigMapCloseDrawerAfterHop"] = MapRenderState::bigMapCloseDrawerAfterHop;
         j["bigMapFollowPlayer"] = MapRenderState::bigMapFollowPlayer;
         j["closeBigMapAfterTeleport"] = MapRenderState::closeBigMapAfterTeleport;
+        j["teleportDefaultCommand"] = std::string(MapRenderState::teleportDefaultCommand);
+        j["partialYTeleportation"] = MapRenderState::partialYTeleportation;
+        j["partialYOffset"] = MapRenderState::partialYOffset;
         j["infoShowCoords"] = MapRenderState::infoShowCoords;
         j["infoShowNetherCoords"] = MapRenderState::infoShowNetherCoords;
         j["infoShowFacing"] = MapRenderState::infoShowFacing;
@@ -1810,6 +1875,10 @@ namespace LanguageManager {
         j["infoShowTime"] = MapRenderState::infoShowTime;
         j["infoShowLight"] = MapRenderState::infoShowLight;
         j["infoShowChunkCoords"] = MapRenderState::infoShowChunkCoords;
+        j["infoShowDimension"] = MapRenderState::infoShowDimension;
+        j["minimapTextAlign"] = MapRenderState::minimapTextAlign;
+        j["hideMinimapUnderScreen"] = MapRenderState::hideMinimapUnderScreen;
+        j["waypointSortReversed"] = MapRenderState::waypointSortReversed;
         j["infoShowBackground"] = MapRenderState::infoShowBackground;
         j["alwaysShowNametags"] = MapRenderState::alwaysShowNametags;
         j["radarHeightIndicators"] = MapRenderState::radarHeightIndicators;
@@ -1843,6 +1912,8 @@ namespace LanguageManager {
         j["biomeColorsInVanilla"] = MapRenderState::biomeColorsInVanilla;
         j["mapLighting"] = MapRenderState::mapLighting;
         j["displayStainedGlass"] = MapRenderState::displayStainedGlass;
+        j["displayRedstone"] = MapRenderState::displayRedstone;
+        j["blockTransparency"] = MapRenderState::blockTransparency;
         j["loadFlowers"] = MapRenderState::loadFlowers;
         j["showKelpOnMap"] = MapRenderState::showKelpOnMap;
         j["uiFontMode"] = MapRenderState::uiFontMode;
@@ -1858,6 +1929,8 @@ namespace LanguageManager {
         j["maxLoadedRegions"] = MapRenderState::g_maxLoadedRegions;
         j["showFootsteps"] = MapRenderState::showFootsteps;
         j["playerArrowColor"] = MapRenderState::playerArrowColor;
+        j["mainEntityAs"] = MapRenderState::mainEntityAs;
+        j["playerArrowOpacity"] = MapRenderState::playerArrowOpacity;
         j["showZoomButtons"] = MapRenderState::showZoomButtons;
         j["radarShowPlayers"] = MapRenderState::radarShowPlayers;
         j["radarShowHostile"] = MapRenderState::radarShowHostile;
@@ -1868,6 +1941,20 @@ namespace LanguageManager {
         j["radarDepthFadeStart"] = MapRenderState::radarDepthFadeStart;
         j["radarFilterInclude"] = std::string(MapRenderState::radarFilterInclude);
         j["radarFilterExclude"] = std::string(MapRenderState::radarFilterExclude);
+        {
+            nlohmann::json catsArr = nlohmann::json::array();
+            for (const auto& cat : MapRenderState::customRadarCategories) {
+                catsArr.push_back({
+                    { "name", std::string(cat.name) },
+                    { "patterns", std::string(cat.patterns) },
+                    { "enabled", cat.enabled },
+                    { "showIcon", cat.showIcon },
+                    { "showName", cat.showName },
+                    { "dotColor", { cat.dotColor[0], cat.dotColor[1], cat.dotColor[2], cat.dotColor[3] } }
+                });
+            }
+            j["customRadarCategories"] = std::move(catsArr);
+        }
         j["bigMapWaypointScale"] = MapRenderState::bigMapWaypointScale;
         j["minZoomForLocalWaypoints"] = MapRenderState::minZoomForLocalWaypoints;
         j["renderWaypointBackgrounds"] = MapRenderState::renderWaypointBackgrounds;
@@ -1878,9 +1965,15 @@ namespace LanguageManager {
         j["showCompass"] = MapRenderState::showCompass;
         j["compassScale"] = MapRenderState::compassScale;
         j["playerArrowScale"] = MapRenderState::playerArrowScale;
+        j["miniMapOpacity"] = MapRenderState::miniMapOpacity;
         j["timeFormat24h"] = MapRenderState::timeFormat24h;
         j["showWaypointDistance"] = MapRenderState::showWaypointDistance;
         j["showSlimeChunks"] = MapRenderState::showSlimeChunks;
+        j["lightOverlayEnabled"] = MapRenderState::lightOverlayEnabled;
+        j["lightOverlayType"] = MapRenderState::lightOverlayType;
+        j["lightOverlayMinLight"] = MapRenderState::lightOverlayMinLight;
+        j["lightOverlayMaxLight"] = MapRenderState::lightOverlayMaxLight;
+        j["lightOverlayColor"] = { MapRenderState::lightOverlayColor[0], MapRenderState::lightOverlayColor[1], MapRenderState::lightOverlayColor[2], MapRenderState::lightOverlayColor[3] };
         j["pushboxBossHealth"] = MapRenderState::pushboxBossHealth;
         j["pushboxPotionEffects"] = MapRenderState::pushboxPotionEffects;
         j["miniMapFrameStyle"] = MapRenderState::miniMapFrameStyle;
@@ -1888,8 +1981,24 @@ namespace LanguageManager {
         j["compassLocation"] = MapRenderState::compassLocation;
         j["northCompassColorMode"] = MapRenderState::northCompassColorMode;
         j["northCompassCustomColor"] = { MapRenderState::northCompassCustomColor[0], MapRenderState::northCompassCustomColor[1], MapRenderState::northCompassCustomColor[2], MapRenderState::northCompassCustomColor[3] };
+        j["compassOverWaypoints"] = MapRenderState::compassOverWaypoints;
+        j["compassShadowColor"] = { MapRenderState::compassShadowColor[0], MapRenderState::compassShadowColor[1], MapRenderState::compassShadowColor[2], MapRenderState::compassShadowColor[3] };
+        j["chunkGridLineWidth"] = MapRenderState::chunkGridLineWidth;
+        j["reverseEntityRadar"] = MapRenderState::reverseEntityRadar;
+        j["entityIconNameFallback"] = MapRenderState::entityIconNameFallback;
+        j["radarItemFrames"] = MapRenderState::radarItemFrames;
+        j["untamedColor"] = { MapRenderState::untamedColor[0], MapRenderState::untamedColor[1], MapRenderState::untamedColor[2], MapRenderState::untamedColor[3] };
+        j["waypoint3DMinDistance"] = MapRenderState::waypoint3DMinDistance;
+        j["waypointDistanceKmThreshold"] = MapRenderState::waypointDistanceKmThreshold;
+        j["waypointDistancePrecision"] = MapRenderState::waypointDistancePrecision;
+        j["waypointOpacityOnMap"] = MapRenderState::waypointOpacityOnMap;
+        j["waypointCreateAtBottom"] = MapRenderState::waypointCreateAtBottom;
         j["keepEnlargedMinimapRotation"] = MapRenderState::keepEnlargedMinimapRotation;
+        j["centeredEnlarged"] = MapRenderState::centeredEnlarged;
+        j["zoomedOutEnlarged"] = MapRenderState::zoomedOutEnlarged;
+        j["caveZoom"] = MapRenderState::caveZoom;
         j["onlyShowCurrentWaypointSet"] = MapRenderState::onlyShowCurrentWaypointSet;
+        j["hideWaypointCoords"] = MapRenderState::hideWaypointCoords;
         j["currentWaypointSet"] = MapRenderState::currentWaypointSet;
 
         // 3D 航点与信标光柱设置
@@ -2014,6 +2123,7 @@ namespace LanguageManager {
         saveHk("centerCamera", MapRenderState::g_hotkeys.centerCamera);
         saveHk("selectExportArea", MapRenderState::g_hotkeys.selectExportArea);
         saveHk("toggleSlimeChunks", MapRenderState::g_hotkeys.toggleSlimeChunks);
+        saveHk("toggleLightOverlay", MapRenderState::g_hotkeys.toggleLightOverlay);
         saveHk("switchWaypointSet", MapRenderState::g_hotkeys.switchWaypointSet);
         saveHk("toggleHighways", MapRenderState::g_hotkeys.toggleHighways);
         saveHk("toggleAnarchySettings", MapRenderState::g_hotkeys.toggleAnarchySettings);
