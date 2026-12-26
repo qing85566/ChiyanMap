@@ -13,8 +13,24 @@ Press the default hotkey **`M`** to toggle the fullscreen World Map. The World M
 - **Zooming**: Scroll the **Mouse Wheel** to zoom. The zoom spectrum ranges from close-up block details to multi-thousand-block macro overviews, with the zoom focus always anchored to the current world coordinate beneath your cursor.
 - **Center on Player**: Click the "Center on Player" button in the bottom toolbar (or press the **Spacebar**) to smoothly center the viewport on your current physical coordinates.
 - **Cursor Position Memory**: The mod remembers the exact position of your cursor upon closing. Reopening the map restores your previous focus point without unwanted viewport shifts.
+- **Arrow Key 16-Block Panning**: When no text input is focused, press `↑ / ↓ / ← / →` to pan by 1 chunk (16 blocks) per press (supports repeat) and automatically disables follow-player lock.
+- **Split Unlimited Zoom-In / Zoom-Out**: Independently enable `bigMapUnlimitedZoomIn` (up to `200.0x`) and `bigMapUnlimitedZoomOut` (down to `0.001x`), plus customizable keyboard zoom hotkeys.
+- **Dual Hover & Right-Click Chunk Boxes**: Hovered chunks display a soft bright 16×16 fill with a 1-block-wide dark translucent non-overlapping border. While the right-click context menu is open, the locked chunk turns translucent red/pink while a white hover box continues following the cursor across other chunks.
+- **Unfocused Cursor Guard**: Clicking the taskbar or losing window focus preserves the last valid cursor coordinate instead of overflowing the bottom coordinate/distance bar.
 
-### 1.2 Precise Coordinate Jumping (Goto Coordinates)
+### 1.2 View Modes & Cave Vertical Slicing
+Toggle between three rendering modes right next to the top dimension bar:
+- **Normal**: Standard block colors, terrain shading, and live minimap overlay.
+- **Topography (Topo)**: Elevation color ramp with soft 8-block contour lines and configurable max height (`topoMaxHeight`, default `192`).
+- **Biome**: Pure biome color blocks with crisp boundary edges and no foliage/structure clutter.
+- **Cave Layer Slicing**: In cave views (Overworld cave or Nether), click **`▲ / ▼`** next to the dimension bar to step `g_caveTopY` by **16 blocks (1 vertical chunk)** and optionally display `Top Y` in the title bar.
+
+### 1.3 Privacy, Visual, Teleport & Performance Switches
+- **Privacy & Visuals**: Independently toggle cursor coordinates, player arrow, title zoom level, cursor-to-player distance (with standalone `bigMapDistancePrecision`), cursor biome, cave `Top Y`, and server chunk radius overlay.
+- **Teleport Controls**: Master `allowMapTeleport` switch plus separate templates for default, cross-dimension (`{d}`, `{x}`, `{y}`, `{z}`), and player (`{name}`) teleport commands.
+- **Performance & Locks**: **Force Fast Writing** (higher scan budget and shorter save interval), **Ignore Map File Locks** (multi-instance warning), and **Skip World Render (Experimental)** while the fullscreen map is open.
+
+### 1.4 Precise Coordinate Jumping (Goto Coordinates)
 The top toolbar features a dedicated coordinate input box:
 - Enter target **X** and **Z** coordinates, then click **Go** or press **Enter**.
 - The camera will glide across the map at a high framerate to the target destination, pulsating with a circular highlight indicator—ideal for planning long-distance travel and monument scouting.
@@ -66,6 +82,7 @@ Want to turn your explored world into a crisp, high-resolution desktop wallpaper
 - **Panoramic Tile Stitching Engine**: Features a background chunk-tile baking engine. Even when selecting dozens of explored regions, the system composites block geometry, biome coloring, elevation hillshading, and water depths into a single seamless image.
 - **Destination Path**: Click **Export** to generate a lossless PNG image saved to `mods/ChiyanMap/export/` in your Minecraft directory.
 - **Success Notification**: When the export finishes, a green on-screen Toast notification displays the full absolute path with a one-click copy button.
+- **Include Highlights (`exportIncludeHighlights`)**: Optionally overlay enabled slime chunks (Overworld) and chunk grid lines in single-image PNG exports.
 
 ---
 

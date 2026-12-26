@@ -34,7 +34,10 @@ ChiyanMap 会把全部快捷键注册到 LeviLamina 的 `ll::input::KeyRegistry`
 - 在本模组快捷键面板中修改某一行后，该动作会自动切回 ChiyanMap 自带热键，避免双重触发；点击面板中的 **「全部改用原版键位」** 可一次性恢复由原版管理；
 - 如需完全回退到旧行为，在 `config.json` 中设置 `"useNativeKeyRegistry": false` 并重启游戏。
 
-> 注：原版设置界面中的条目名形如 `key.ChiyanMap.openBigMap`，与 `config.json` 的 `hotkeys` 键名一一对应。
+> 注：原版设置界面中的条目名形如 `key.ChiyanMap.openBigMap`，与 `config.json` 的 `hotkeys` 键名一一对应。新增的大地图专属快捷键包括：
+> - `bigMapZoomIn`（大地图放大，默认未绑定，按住 `Ctrl` 加大步长）
+> - `bigMapZoomOut`（大地图缩小，默认未绑定，按住 `Ctrl` 加大步长）
+> - `toggleBigMapDimension`（大地图切换浏览维度，默认未绑定，按住 `Shift` 反向切换）
 
 ---
 
@@ -43,6 +46,7 @@ ChiyanMap 会把全部快捷键注册到 LeviLamina 的 `ll::input::KeyRegistry`
 ### 2.1 实时模糊搜索（Search Filter）
 小地图与大地图设置面板中包含数十项细分参数。为了方便快速定位，面板顶部内置了 **实时搜索栏**：
 - **多语言与拼音模糊搜索**：输入英文（如 `scale`, `radar`）、中文（如 `缩放`, `雷达`, `不透明度`）甚至拼音简写，均可瞬间过滤并展开匹配项；
+- **子选项直搜**：搜索栏已覆盖全部可折叠子选项的本地化名称与关键词，输入任意子选项名称即可自动匹配并展开其父级分组；
 - 统计栏实时显示匹配项总数（如 `匹配到 4 个配置项`），搜索框随时可一键清空。
 
 ### 2.2 双粒度出厂恢复（Factory Reset）

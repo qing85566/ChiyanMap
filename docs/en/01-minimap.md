@@ -44,6 +44,13 @@ You can configure high-value survival indicators around the MiniMap perimeter:
 - **Ambient Light Sensor**: Displays separate `Sky / Block` light levels to easily verify mob-spawning conditions and ensure safe lighting coverage.
 - **Dynamic Clock & Day Counter**: Reads world game ticks and converts them into 24-hour time (e.g., `12:30`) and total elapsed survival days.
 - **Weather Forecast**: Evaluates local temperature and precipitation flags in real-time, displaying clear, rain, or blizzard icons.
+- **Region Coordinates**: Optionally displays the current 256×256 region file coordinates (`R: rx, rz`).
+- **Moon Phase**: Computes the 8-phase lunar cycle from elapsed game days (Full Moon, Waning Gibbous, Third Quarter, Waning Crescent, New Moon, Waxing Crescent, First Quarter, Waxing Gibbous).
+- **Live FPS**: Optionally appends the current rendering framerate (`FPS`).
+
+### 2.3 Compass Layering & Waypoint Opacity
+- **Compass Over Waypoints (`compassOverWaypoints`)**: Controls whether the cardinal N/S/E/W markers render above or below waypoint icons on the minimap.
+- **Waypoint Opacity (`waypointOpacityOnMap`)**: Scales the opacity (`0.15 ~ 1.00`) of waypoint icons, labels, shadows, and backgrounds on both the minimap and world map.
 
 ---
 
@@ -82,6 +89,12 @@ Through the radar filter bar in settings, you can configure entity whitelists an
 By querying the engine's native `isTame` property:
 - Tamed wolves, cats, horses, and parrots receive a **double neon-green glowing aura** on the radar.
 - A floating pink heart icon appears above their nameplates, preventing friendly fire during chaotic team fights.
+
+### 3.5 Radar Range, Visibility Filters & Per-Category Caps
+Fine-tune radar behavior inside the **Minimap Radar** sub-options:
+- **Lateral / Vertical Distance**: Independently limit maximum horizontal range (`0=unlimited`, up to `256`) and vertical range (`0=unlimited`, up to `128`).
+- **Hide Sneaking / Hide Spectators**: Optionally exclude sneaking actors and spectator-mode players from radar scans.
+- **Per-Category Caps**: Independently cap the maximum displayed count for **Players, Mobs, Animals, Villagers, and Ambient Creatures** (`0=unlimited`) to keep dense farms and villages clean.
 
 ---
 

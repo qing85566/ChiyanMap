@@ -369,7 +369,50 @@ This document provides a **complete parameter structure, an annotated JSONC samp
 | `useNativeBeaconBeams` | `boolean` | `true` | Hooks into native block entity rendering pipeline for authentic rotating energy beams. |
 | `show3DWaypoints` | `boolean` | `true` | Renders in-world floating 3D billboard nameplates. |
 | `waypoint3DMaxDistance` | `float` | `2048.0` | Maximum distance (blocks) before in-world 3D markers fade out. |
-| `autoRemoveDeathpoints` | `boolean` | `false` | Automatically removes death marker after approaching within 6 blocks to retrieve items. |
+| `autoRemoveDeathpoints` | `boolean` | `false` | Automatically removes death marker after approaching to retrieve items. |
+
+### Additional Configuration Fields
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `bigMapShowCursorCoords` | `boolean` | `true` | Show the bottom cursor coordinate bar on the world map. |
+| `bigMapRenderPlayerArrow` | `boolean` | `true` | Render the player arrow marker on the world map. |
+| `bigMapDisplayZoomLevel` | `boolean` | `true` | Display zoom level suffix in the world map title bar. |
+| `bigMapDisplayDistances` | `boolean` | `false` | Append cursor-to-player distance (same dimension) to the cursor bar. |
+| `bigMapDistancePrecision` | `integer` | `1` | Decimal precision for world map distances (`0 ~ 2`). |
+| `bigMapShowHoveredBiome` | `boolean` | `true` | Display the biome under the cursor at the top of the world map. |
+| `bigMapUnlimitedZoomIn` | `boolean` | `false` | Unlimited fullscreen zoom-in (up to `200.0x`; migrates legacy `bigMapUnlimitedZoom`). |
+| `bigMapUnlimitedZoomOut` | `boolean` | `false` | Unlimited fullscreen zoom-out (down to `0.001x`; migrates legacy `bigMapUnlimitedZoom`). |
+| `bigMapDisplayCaveTopY` | `boolean` | `true` | Display current cave `Top Y` in the world map title bar. |
+| `bigMapLayerMode` | `integer` | `0` | World map view mode: `0=Normal`, `1=Topo`, `2=Biome`. |
+| `topoMaxHeight` | `integer` | `192` | Maximum elevation for topography contour ramp (`64 ~ 320`). |
+| `allowMapTeleport` | `boolean` | `true` | Master switch for map teleportation. |
+| `ignoreMapLocks` | `boolean` | `false` | Ignore `.cache.lock` held by another client (may corrupt cache if multiple instances write). |
+| `teleportDefaultCommandDimension` | `string` | `"/execute in {d} run tp @s {x} {y} {z}"` | Cross-dimension teleport command template. |
+| `teleportDefaultCommandPlayer` | `string` | `"/tp @s {name}"` | Player teleport command template. |
+| `exportIncludeHighlights` | `boolean` | `false` | Overlay enabled slime chunks (Overworld) and chunk grid lines in single-image PNG export. |
+| `forceFastMapWriting` | `boolean` | `false` | Increase scan budget and save frequency for faster map updates. |
+| `skipWorldRender` | `boolean` | `false` | Skip underlying 3D world rendering while the world map is open (experimental). |
+| `waypointSearchRegex` | `boolean` | `false` | Enable regex search for waypoints (also supports `regex:` prefix). |
+| `waypoint3DLabelUseColor` | `boolean` | `false` | Use waypoint RGB color for 3D floating name labels. |
+| `waypoint3DAutoHideLabel` | `boolean` | `false` | Auto-hide 3D waypoint labels near the crosshair. |
+| `waypoint3DAutoHideAngleX` | `integer` | `8` | Horizontal angle threshold for crosshair auto-hide (`2 ~ 45°`). |
+| `waypoint3DAutoHideAngleY` | `integer` | `8` | Vertical angle threshold for crosshair auto-hide (`2 ~ 45°`). |
+| `autoRemoveDeathpointDistance` | `integer` | `6` | Proximity distance to auto-remove death points (`2 ~ 32` blocks). |
+| `radarMaxPlayers` | `integer` | `0` | Maximum displayed players on radar (`0=unlimited`). |
+| `radarMaxMobs` | `integer` | `0` | Maximum displayed hostile mobs on radar (`0=unlimited`). |
+| `radarMaxAnimals` | `integer` | `0` | Maximum displayed animals/friendly mobs on radar (`0=unlimited`). |
+| `radarMaxVillagers` | `integer` | `0` | Maximum displayed villagers on radar (`0=unlimited`). |
+| `radarMaxAmbient` | `integer` | `0` | Maximum displayed ambient creatures on radar (`0=unlimited`). |
+| `radarLateralDistance` | `integer` | `0` | Radar horizontal distance limit (`0=unlimited`, max `256`). |
+| `radarVerticalDistance` | `integer` | `0` | Radar vertical distance limit (`0=unlimited`, max `128`). |
+| `radarHideSneaking` | `boolean` | `false` | Hide sneaking entities on radar. |
+| `radarHideSpectators` | `boolean` | `true` | Hide spectator-mode players on radar. |
+| `infoShowFps` | `boolean` | `false` | Show live FPS on minimap HUD. |
+| `infoShowMoonPhase` | `boolean` | `false` | Show 8-phase moon cycle on minimap HUD. |
+| `infoShowRegionCoords` | `boolean` | `false` | Show current region coordinates (`R: rx, rz`) on minimap HUD. |
+| `compassOverWaypoints` | `boolean` | `true` | Render minimap compass labels above waypoints. |
+| `waypointOpacityOnMap` | `float` | `1.0` | Opacity multiplier for waypoints on minimap and world map (`0.15 ~ 1.00`). |
 
 ---
 

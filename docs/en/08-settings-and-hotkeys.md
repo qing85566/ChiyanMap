@@ -34,7 +34,10 @@ ChiyanMap registers every hotkey with LeviLamina's `ll::input::KeyRegistry`, whi
 - Editing a row in ChiyanMap's Hotkeys tab switches that action back to the built-in hotkey system to avoid double triggering. Use **"Use vanilla bindings for all"** in the panel to hand every action back to the game.
 - To fully revert to the legacy behaviour, set `"useNativeKeyRegistry": false` in `config.json` and restart the game.
 
-> Entries in the vanilla controls screen are named `key.ChiyanMap.openBigMap` etc., matching the keys under `hotkeys` in `config.json`.
+> Entries in the vanilla controls screen are named `key.ChiyanMap.openBigMap` etc., matching the keys under `hotkeys` in `config.json`. Additional world-map hotkeys include:
+> - `bigMapZoomIn` (World Map Zoom In, unbound by default; hold `Ctrl` for larger step)
+> - `bigMapZoomOut` (World Map Zoom Out, unbound by default; hold `Ctrl` for larger step)
+> - `toggleBigMapDimension` (Toggle Map Dimension, unbound by default; hold `Shift` to reverse)
 
 ---
 
@@ -43,6 +46,7 @@ ChiyanMap registers every hotkey with LeviLamina's `ll::input::KeyRegistry`, whi
 ### 2.1 Live Fuzzy Search
 The settings panel contains dozens of granular settings. To locate options quickly, use the **Live Search Bar** at the top:
 - **Multilingual Search**: Type English keywords (e.g., `scale`, `radar`, `opacity`) or localized terms to filter options instantly.
+- **Sub-Option Search**: Search matches every collapsible sub-option's localized label and keywords, automatically expanding its parent group when matched.
 - The indicator displays total matches (e.g., `Matched 4 settings`), with a one-click button to clear the query.
 
 ### 2.2 Dual-Granularity Factory Reset

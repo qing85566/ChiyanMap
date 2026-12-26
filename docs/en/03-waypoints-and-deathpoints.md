@@ -14,6 +14,8 @@ Press the default hotkey **`U`** to open the standalone Waypoint Manager dialog:
 - **Create Waypoint**: Click the "New Waypoint" button. The dialog automatically pre-fills your current 3D coordinates and dimension; simply enter a name and pick a theme color.
 - **Color Palette**: Offers a rich preset palette (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Pink, White) with hex code and RGB fine-tuning.
 - **Visibility Toggles**: Every waypoint features an individual visibility eye icon. Toggling visibility **saves immediately** to disk without requiring a manual save button.
+- **Regex Search**: Both the Waypoint Manager and the World Map waypoint drawer include a **`.*`** regex toggle (also supports the `regex:` prefix, case-insensitive). Invalid patterns display a safe warning without crashing.
+- **Ambiguous Y Detection (`[Y?]`)**: Waypoints whose Y coordinate lies outside normal dimension height bounds, on the Nether bedrock floor/roof (`<=0` or `>=128`), or equals the placeholder height `Y=320` display a `[Y?]` warning badge with a tooltip explanation.
 - **Accidental Deletion Recovery (Ctrl+Z)**: If you accidentally delete a critical base or mine coordinate, press **`Ctrl + Z`** in the Waypoint Manager or World Map. The system will restore the deleted waypoint and all its attributes from an undo stack supporting up to 64 entries.
 
 ---
@@ -59,6 +61,8 @@ Unlike traditional mods that draw simplistic polygon lines, ChiyanMap hooks dire
 - Floating billboard tags in your field of view indicate the waypoint name and linear distance (e.g., `Stronghold [1450m]`).
 - Labels smoothly shrink at extreme distances to avoid blocking vision and scale up when approaching, with configurable line-of-sight occlusion testing.
 - The **Maximum 3D Marker Render Distance** can be customized in settings from 64 blocks up to several thousand blocks.
+- **Label Uses Waypoint Color**: When `waypoint3DLabelUseColor` is enabled, 3D floating name text adopts the waypoint's RGB color.
+- **Auto-Hide Near Crosshair**: When `waypoint3DAutoHideLabel` is enabled, floating labels automatically hide when their projection enters the configured horizontal/vertical angle threshold around the crosshair (default `8°`, range `2~45°`).
 
 ---
 
@@ -76,7 +80,7 @@ Each death point entry in the Death Point Manager includes a **Convert to Waypoi
 - **Cross-Session Persistence**: Linked internally via `convertedWaypointId`. If you later delete that converted waypoint from the Waypoint Manager, the "Convert to Waypoint" button re-enables; if you undo the deletion, it seamlessly re-locks.
 
 ### 4.3 Smart Auto-Removal & Safe Respawn Buffer
-- **Proximity Cleanup**: When enabled, moving within 6 blocks of the death location automatically marks the retrieval as complete and dismisses the death marker.
+- **Proximity Cleanup**: When enabled, moving within the configured trigger distance (`autoRemoveDeathpointDistance`, default `6` blocks, range `2~32`) of the death location automatically marks the retrieval as complete and dismisses the death marker.
 - **5-Second Respawn Buffer Guard**: Includes an automated 5-second delay upon respawning, preventing premature deletion if your bed or respawn anchor is right next to your death point.
 
 ---

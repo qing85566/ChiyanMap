@@ -10,14 +10,14 @@ Welcome to the comprehensive user manual and configuration guide for **ChiyanMap
 
 | Chapter | Guide Document | Core Overview |
 | :--- | :--- | :--- |
-| **01** | [MiniMap & Advanced Radar System](./en/01-minimap.md) | Shape switching, smooth rotation, multi-layered entity radar, border clamping, wildcard filtering, potion pushbox avoidance, and HUD telemetry |
-| **02** | [Fullscreen World Map & Image Export](./en/02-worldmap.md) | Fluid panning & zooming, precise coordinate jumping, cross-dimension browsing, selection box PNG export, entity head toggles, and waypoint drawer |
-| **03** | [Waypoints & Death Points System](./en/03-waypoints-and-deathpoints.md) | Waypoint Sets management, custom category folders, native 3D beacon beams, automatic death tracking/conversion, and Ctrl+Z undo recovery |
+| **01** | [MiniMap & Advanced Radar System](./en/01-minimap.md) | Shape/rotation toggles, layered entity radar (range, stealth filters, per-category caps), Moon/FPS/Region HUD, and compass layering |
+| **02** | [Fullscreen World Map & Image Export](./en/02-worldmap.md) | Normal/Topo/Biome views, cave slicing, arrow-key panning, dual hover/select boxes, split unlimited zoom, and PNG export |
+| **03** | [Waypoints & Death Points System](./en/03-waypoints-and-deathpoints.md) | Sets & folders, regex search, `[Y?]` check, native 3D beams/colored labels/crosshair auto-hide, and configurable deathpoint cleanup |
 | **04** | [Multiworld & Map Instance Management](./en/04-multiworld.md) | Physical isolation for network/sub-servers, spawn point auto-detection, instance creation/deletion, cascading cleanup, and connected roaming |
 | **05** | [Cave Map & Anarchy Detection](./en/05-cave-and-anarchy.md) | Vertical depth-sliced X-ray mode, underground structure identification, player modification history tracking, and sensitivity tuning |
 | **06** | [World Map Freehand Drawing & Annotations](./en/06-drawing-annotations.md) | Freehand pens, polylines, arrows, geometric shapes, text labels, multi-layer management, and full undo (`Ctrl+Z`) / redo (`Ctrl+Y`) |
 | **07** | [Seed Map & Structure Predictions](./en/07-seedmap.md) | World seed auto-capture, full structure predictions (Villages, Strongholds, Ancient Cities, etc.), slime chunk overlays, and biome preview |
-| **08** | [Hotkeys, Settings & Performance Tuning](./en/08-settings-and-hotkeys.md) | Single-key/combo rebinding, real-time search filters, factory reset, SQLite WAL storage engine, and multi-threaded write batching |
+| **08** | [Hotkeys, Settings & Performance Tuning](./en/08-settings-and-hotkeys.md) | Single/combo rebinding, sub-option search & auto-expand, factory reset, SQLite WAL, fast writing, and skip world render |
 | **09** | [Configuration File (config.json) Reference](./en/09-config-json.md) | Exhaustive annotated JSON dictionary, data types, value ranges, defaults, and tuning notes for `config.json` |
 
 ---
@@ -37,6 +37,7 @@ Welcome to the comprehensive user manual and configuration guide for **ChiyanMap
 | **`Shift` + Drag** | Select Box to Export High-Resolution PNG | World Map active |
 | **`Ctrl + Z`** | Undo Last Action (Drawing stroke / Hotkey rebind / Deleted waypoint recovery) | World Map / Waypoint Manager / Settings |
 | **`Ctrl + Y`** | Redo Last Undone Action (Drawing mode) | Drawing mode active |
+| **`↑ / ↓ / ← / →`** | Pan the World Map by 1 chunk (16 blocks) | World Map active, no text focus |
 | **`Esc`** | Close Current Map Interface / Cancel Key Rebinding | Mod UI active |
 
 > 💡 **Tip**: All hotkeys can be customized or bound to multi-key combinations (with `Ctrl`, `Shift`, `Alt` modifiers) by pressing **`M`** to open the World Map and clicking the **⚙️ (Settings)** icon in the top toolbar.

@@ -369,7 +369,50 @@
 | `useNativeBeaconBeams` | `boolean` | `true` | 使用原版方块实体渲染管线绘制真实信标光柱。 |
 | `show3DWaypoints` | `boolean` | `true` | 在 3D 世界中渲染路径点悬浮文字指示牌。 |
 | `waypoint3DMaxDistance` | `float` | `2048.0` | 3D 指示牌最远渲染距离（格）。超出后自动隐藏。 |
-| `autoRemoveDeathpoints` | `boolean` | `false` | 拾回掉落物（靠近死亡点 6 格内）后自动清理该死亡记录。 |
+| `autoRemoveDeathpoints` | `boolean` | `false` | 拾回掉落物（靠近死亡点）后自动清理该死亡记录。 |
+
+### 新增配置项补充说明
+
+| 字段名 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `bigMapShowCursorCoords` | `boolean` | `true` | 大地图底部是否显示光标坐标栏。 |
+| `bigMapRenderPlayerArrow` | `boolean` | `true` | 大地图上是否绘制玩家自身箭头。 |
+| `bigMapDisplayZoomLevel` | `boolean` | `true` | 大地图标题栏是否显示缩放倍率。 |
+| `bigMapDisplayDistances` | `boolean` | `false` | 大地图光标栏是否附加光标到玩家的距离（同维度）。 |
+| `bigMapDistancePrecision` | `integer` | `1` | 大地图距离小数位数（`0 ~ 2`）。 |
+| `bigMapShowHoveredBiome` | `boolean` | `true` | 大地图顶部是否显示鼠标悬停生物群系。 |
+| `bigMapUnlimitedZoomIn` | `boolean` | `false` | 大地图无限制放大（上限提升至 `200.0x`；兼容迁移旧版 `bigMapUnlimitedZoom`）。 |
+| `bigMapUnlimitedZoomOut` | `boolean` | `false` | 大地图无限制缩小（下限放宽至 `0.001x`；兼容迁移旧版 `bigMapUnlimitedZoom`）。 |
+| `bigMapDisplayCaveTopY` | `boolean` | `true` | 大地图洞穴视图标题栏是否显示当前 `Top Y`。 |
+| `bigMapLayerMode` | `integer` | `0` | 大地图视图模式：`0=常规`，`1=地形等高线`，`2=纯生物群系`。 |
+| `topoMaxHeight` | `integer` | `192` | 地形等高线模式最大高度（`64 ~ 320`）。 |
+| `allowMapTeleport` | `boolean` | `true` | 大地图传送总开关。 |
+| `ignoreMapLocks` | `boolean` | `false` | 忽略其他客户端持有的 `.cache.lock`（多开同时写入可能损坏缓存）。 |
+| `teleportDefaultCommandDimension` | `string` | `"/execute in {d} run tp @s {x} {y} {z}"` | 跨维度传送命令模板。 |
+| `teleportDefaultCommandPlayer` | `string` | `"/tp @s {name}"` | 传送至玩家命令模板。 |
+| `exportIncludeHighlights` | `boolean` | `false` | 单张 PNG 导出时叠加当前启用的史莱姆区块（主世界）与区块网格线。 |
+| `forceFastMapWriting` | `boolean` | `false` | 提高实时扫描预算与落盘频率。 |
+| `skipWorldRender` | `boolean` | `false` | 打开全屏大地图时跳过底层 3D 世界渲染（实验性）。 |
+| `waypointSearchRegex` | `boolean` | `false` | 路径点搜索默认启用正则表达式（也支持 `regex:` 前缀）。 |
+| `waypoint3DLabelUseColor` | `boolean` | `false` | 3D 航点名称标签使用路径点自身 RGB 颜色。 |
+| `waypoint3DAutoHideLabel` | `boolean` | `false` | 准心靠近时自动隐藏 3D 航点文字标牌。 |
+| `waypoint3DAutoHideAngleX` | `integer` | `8` | 自动隐藏水平视角阈值（`2 ~ 45°`）。 |
+| `waypoint3DAutoHideAngleY` | `integer` | `8` | 自动隐藏垂直视角阈值（`2 ~ 45°`）。 |
+| `autoRemoveDeathpointDistance` | `integer` | `6` | 靠近自动移除死亡点的触发距离（`2 ~ 32` 格）。 |
+| `radarMaxPlayers` | `integer` | `0` | 雷达最大玩家显示数（`0=不限`）。 |
+| `radarMaxMobs` | `integer` | `0` | 雷达最大敌对生物显示数（`0=不限`）。 |
+| `radarMaxAnimals` | `integer` | `0` | 雷达最大动物/友好生物显示数（`0=不限`）。 |
+| `radarMaxVillagers` | `integer` | `0` | 雷达最大村民显示数（`0=不限`）。 |
+| `radarMaxAmbient` | `integer` | `0` | 雷达最大环境生物显示数（`0=不限`）。 |
+| `radarLateralDistance` | `integer` | `0` | 雷达横向探测范围（`0=不限`，最大 `256`）。 |
+| `radarVerticalDistance` | `integer` | `0` | 雷达垂直探测范围（`0=不限`，最大 `128`）。 |
+| `radarHideSneaking` | `boolean` | `false` | 隐藏潜行实体。 |
+| `radarHideSpectators` | `boolean` | `true` | 隐藏旁观者玩家。 |
+| `infoShowFps` | `boolean` | `false` | 小地图 HUD 显示实时 FPS。 |
+| `infoShowMoonPhase` | `boolean` | `false` | 小地图 HUD 显示 8 相月相。 |
+| `infoShowRegionCoords` | `boolean` | `false` | 小地图 HUD 显示当前 Region 区域坐标（`R: rx, rz`）。 |
+| `compassOverWaypoints` | `boolean` | `true` | 小地图指南针是否绘制在路径点之上。 |
+| `waypointOpacityOnMap` | `float` | `1.0` | 小地图与大地图上的路径点透明度（`0.15 ~ 1.00`）。 |
 
 ---
 
