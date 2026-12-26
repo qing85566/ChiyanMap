@@ -9412,7 +9412,7 @@ namespace DX11Hook {
             // 达到与小地图完全一致的毫秒级实时刷新响应，且仅增 1 个 DrawCall，0 性能开销，绝对不掉帧
             // 注意：仅当大地图当前查看层与实时扫描层一致时才进行覆叠（例如查看主世界洞穴时，玩家也必须在地下洞穴模式中）
             bool liveIsCave = MapRenderState::g_caveModeActive;
-            if (viewDim == currentDim && g_mapTextureView && (isCave == liveIsCave)) {
+            if (MapRenderState::bigMapLayerMode == 0 && viewDim == currentDim && g_mapTextureView && (isCave == liveIsCave)) {
                 float texMinX = g_textureCenterX - 256.0f;
                 float texMinZ = g_textureCenterZ - 256.0f;
                 float texMaxX = g_textureCenterX + 257.0f;
@@ -10113,8 +10113,25 @@ namespace DX11Hook {
         }
 
 
-        float hoverWx = g_smoothPX + (io.MousePos.x - cx - MapRenderState::bigMapOffsetX) / MapRenderState::bigMapZoom;
-        float hoverWz = g_smoothPZ + (io.MousePos.y - cy - MapRenderState::bigMapOffsetZ) / MapRenderState::bigMapZoom;
+        static float s_lastValidHoverWx = 0.0f;
+        static float s_lastValidHoverWz = 0.0f;
+        bool isMousePosValidForMap = ImGui::IsMousePosValid(&io.MousePos) &&
+            std::isfinite(io.MousePos.x) && std::isfinite(io.MousePos.y) &&
+            io.MousePos.x >= 0.0f && io.MousePos.y >= 0.0f &&
+            io.MousePos.x <= io.DisplaySize.x && io.MousePos.y <= io.DisplaySize.y;
+        float hoverWx = s_lastValidHoverWx;
+        float hoverWz = s_lastValidHoverWz;
+        if (isMousePosValidForMap && MapRenderState::bigMapZoom > 0.0f) {
+            hoverWx = g_smoothPX + (io.MousePos.x - cx - MapRenderState::bigMapOffsetX) / MapRenderState::bigMapZoom;
+            hoverWz = g_smoothPZ + (io.MousePos.y - cy - MapRenderState::bigMapOffsetZ) / MapRenderState::bigMapZoom;
+            if (std::isfinite(hoverWx) && std::isfinite(hoverWz)) {
+                s_lastValidHoverWx = hoverWx;
+                s_lastValidHoverWz = hoverWz;
+            } else {
+                hoverWx = s_lastValidHoverWx;
+                hoverWz = s_lastValidHoverWz;
+            }
+        }
 
         curScale = std::clamp(MapRenderState::globalUIScale, 0.25f, 4.0f);
         mFont = ImGui::GetFont();
@@ -10656,7 +10673,7 @@ namespace DX11Hook {
             ImGui::PopStyleVar(3);
         }
         
-        if (!MapRenderState::bigMapHideUI && (MapRenderState::bigMapShowCursorCoords || (MapRenderState::bigMapDisplayDistances && viewDim == currentDim))) {
+        if (!MapRenderState::bigMapHideUI && std::isfinite(hoverWx) && std::isfinite(hoverWz) && (MapRenderState::bigMapShowCursorCoords || (MapRenderState::bigMapDisplayDistances && viewDim == currentDim))) {
             char infoBuf[256] = "";
             char distSuffix[48] = "";
             if (MapRenderState::bigMapDisplayDistances && viewDim == currentDim) {
