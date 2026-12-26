@@ -6,7 +6,7 @@
 
 <p align="center"><strong>English</strong> | <a href="./README_zh.md">简体中文</a></p>
 
-[![Release](https://img.shields.io/badge/Release-v0.5.14--mc26.60-red)](https://github.com/qing85566/ChiyanMap/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.0--mc26.60-red)](https://github.com/qing85566/ChiyanMap/releases)
 [![Platform](https://img.shields.io/badge/Platform-Minecraft%20Bedrock%20(Windows)-green)](https://www.minecraft.net/)
 [![Framework](https://img.shields.io/badge/Loader-LeviLamina-blue)](https://github.com/LiteLDev/LeviLamina)
 [![Language](https://img.shields.io/badge/C%2B%2B-23-orange)](https://en.cppreference.com/w/cpp/23)

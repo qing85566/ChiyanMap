@@ -18,7 +18,7 @@
 namespace UnifiedSettingsUI {
 
     inline constexpr const char* kModDisplayName = "ChiyanMap";
-    inline constexpr const char* kModVersionStr  = "0.5.14-mc26.60";
+    inline constexpr const char* kModVersionStr  = "1.0.0-mc26.60";
 
     // Lamium 配色表 (深灰半透明 + 直角边框 + 绿色主题强调色)
     namespace Palette {
