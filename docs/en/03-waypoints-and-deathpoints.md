@@ -26,9 +26,9 @@ To prevent visual clutter when managing hundreds of waypoints, ChiyanMap provide
 
 ### 2.1 Waypoint Sets
 Sets represent top-level isolated workspaces (e.g., *Main Base*, *Nether Transport*, *Mining Outposts*, *Exploration Ruins*):
-- **Hotkey Cycling**: Press **`[`** and **`]`** (default) to cycle backward and forward between waypoint sets.
+- **Hotkey Cycling**: Bind any key to **`switchWaypointSet`** (unbound by default) in the Hotkeys panel to cycle between waypoint sets.
 - **Smooth Toast Notifications**: Whenever you switch sets, an elegant on-screen Toast notification displays the active set name, allowing uninterrupted gameplay without opening menus.
-- **Focused Filtering**: Toggle "Only Show Current Set" in settings to display only markers relevant to your immediate task.
+- **Focused Filtering & Display Options**: Toggle "Only Show Current Set" (`onlyShowCurrentWaypointSet`), hide waypoint coordinates (`hideWaypointCoords`), create new waypoints at the bottom (`waypointCreateAtBottom`), reverse sorting (`waypointSortReversed`), and configure distance km threshold (`waypointDistanceKmThreshold`) and precision (`waypointDistancePrecision`).
 
 ### 2.2 Category Folders
 Within each set, waypoints can be organized into sub-folders (e.g., *Iron Farms*, *Slime Farms*, *Pillager Outposts*):

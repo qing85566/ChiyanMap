@@ -27,9 +27,9 @@ This document provides a **complete parameter structure, an annotated JSONC samp
     // ==========================================
     "showMiniMap": true,                // Master toggle for MiniMap visibility (Hotkey: N)
     "isSquareMap": false,               // MiniMap geometry (false: Circular, true: Square, Hotkey: Y)
-    "rotateMiniMap": true,              // MiniMap rotation mode (true: Follow player heading, false: Locked to North, Hotkey: J)
+    "rotateMiniMap": false,             // MiniMap rotation mode (true: Follow player heading, false: Locked to North, Hotkey: J)
     "miniMapScale": 1.0,                // MiniMap overall window scale factor (0.5 ~ 2.5)
-    "miniMapZoomRadius": 64,            // MiniMap scanned visible block radius (16 ~ 128 blocks)
+    "miniMapZoomRadius": 50.0,          // MiniMap scanned visible block radius (16 ~ 128 blocks)
     "minimapDoubleMinZoom": false,      // Double the minimum zoom level for expanded coverage
     "transparentMinimapBackground": false, // Use transparent background for unexplored fog-of-war areas
     "miniMapOffsetX": 16,               // Horizontal pixel offset relative to screen anchor
@@ -117,8 +117,8 @@ This document provides a **complete parameter structure, an annotated JSONC samp
     "preferOverworldWaypoints": false,  // When in Nether, prioritize rendering corresponding Overworld waypoints
     "showDrawingsOnMinimap": true,      // Render World Map freehand vector drawings on the MiniMap
     "onlyShowCurrentWaypointSet": false,// Only render waypoints belonging to the currently active set
-    "currentWaypointSet": "default",    // Name of the currently active waypoint set (Default: default)
-    "autoRemoveDeathpoints": false,     // Automatically remove death point marker when retrieving items (within 6 blocks)
+    "currentWaypointSet": "gui.chiyan_default", // Active waypoint set ID
+    "autoRemoveDeathpoints": true,      // Automatically remove death point marker when retrieving items
     "show3DWaypoints": true,            // Render in-world 3D floating billboard nameplates
     "show3DWaypointBeams": true,        // Project in-world 3D beacon beams into the sky
     "useNativeBeaconBeams": true,       // Hook into native block entity shader pipeline for authentic rotating energy beams
@@ -368,8 +368,8 @@ This document provides a **complete parameter structure, an annotated JSONC samp
 | :--- | :--- | :--- | :--- |
 | `useNativeBeaconBeams` | `boolean` | `true` | Hooks into native block entity rendering pipeline for authentic rotating energy beams. |
 | `show3DWaypoints` | `boolean` | `true` | Renders in-world floating 3D billboard nameplates. |
-| `waypoint3DMaxDistance` | `float` | `2048.0` | Maximum distance (blocks) before in-world 3D markers fade out. |
-| `autoRemoveDeathpoints` | `boolean` | `false` | Automatically removes death marker after approaching to retrieve items. |
+| `waypoint3DMaxDistance` | `integer` | `5000` | Maximum distance (blocks, `0 ~ 10000`) before in-world 3D markers fade out. |
+| `autoRemoveDeathpoints` | `boolean` | `true` | Automatically removes death marker after approaching to retrieve items. |
 
 ### Additional Configuration Fields
 
@@ -413,6 +413,65 @@ This document provides a **complete parameter structure, an annotated JSONC samp
 | `infoShowRegionCoords` | `boolean` | `false` | Show current region coordinates (`R: rx, rz`) on minimap HUD. |
 | `compassOverWaypoints` | `boolean` | `true` | Render minimap compass labels above waypoints. |
 | `waypointOpacityOnMap` | `float` | `1.0` | Opacity multiplier for waypoints on minimap and world map (`0.15 ~ 1.00`). |
+
+### Additional Fields (Verified Against `LanguageManager.cpp` / `SpecialGridManager.cpp`)
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `miniMapOpacity` | `float` | `1.0` | Overall minimap opacity (`0.15 ~ 1.0`). |
+| `minimapTextAlign` | `integer` | `1` | Minimap HUD text alignment (`0=Left`, `1=Center`, `2=Right`). |
+| `hideMinimapUnderScreen` | `boolean` | `true` | Automatically hide minimap under other game screens. |
+| `centeredEnlarged` | `boolean` | `false` | Center the minimap when enlarged. |
+| `zoomedOutEnlarged` | `boolean` | `true` | Zoom out view radius when minimap is enlarged. |
+| `caveZoom` | `float` | `1.0` | Extra zoom multiplier in cave mode (`1.0 ~ 3.0`). |
+| `infoShowDimension` | `boolean` | `false` | Display current dimension label in minimap HUD. |
+| `mainEntityAs` | `integer` | `0` | Player self marker style (`0 ~ 2`). |
+| `playerArrowOpacity` | `float` | `1.0` | Player arrow opacity (`0.15 ~ 1.0`). |
+| `compassShadowColor` | `float[4]` | — | Minimap compass text shadow RGBA color. |
+| `chunkGridLineWidth` | `float` | `1.0` | Chunk grid line thickness (`0.5 ~ 4.0`). |
+| `blockTransparency` | `boolean` | `true` | Enable transparent block color blending. |
+| `displayRedstone` | `boolean` | `true` | Show redstone coloring on the map. |
+| `showKelpOnMap` | `boolean` | `true` | Show kelp coloring on the map. |
+| `uiFontMode` | `integer` | `0` | UI font mode (`0=Default / embedded pixel font`, `1=Fallback`). |
+| `forceUnicodeFont` | `boolean` | `false` | Force Unicode font rendering. |
+| `uiClickSound` | `boolean` | `true` | Play click audio feedback on mod UI controls. |
+| `closeBigMapAfterTeleport` | `boolean` | `true` | Close fullscreen world map automatically after teleporting. |
+| `teleportDefaultCommand` | `string` | `"/tp @s {x} {y} {z}"` | Default same-dimension teleport command template. |
+| `partialYTeleportation` | `boolean` | `false` | Enable fractional Y coordinate teleportation. |
+| `partialYOffset` | `float` | `0.0` | Fractional Y teleport offset (`-10.0 ~ 10.0`). |
+| `reverseEntityRadar` | `boolean` | `false` | Reverse entity radar draw order. |
+| `entityIconNameFallback` | `boolean` | `false` | Fall back to entity name when an icon is missing. |
+| `radarItemFrames` | `boolean` | `false` | Track item frames on the radar. |
+| `customRadarCategories` | `array` | `[]` | Custom radar categories (`name`, `patterns`, `enabled`, `showIcon`, `showName`, `dotColor`). |
+| `untamedColor` | `float[4]` | — | RGBA color for untamed entity indicators. |
+| `waypoint3DMinDistance` | `integer` | `0` | Minimum distance for 3D waypoints (`0 ~ 500`). |
+| `waypointDistanceKmThreshold` | `integer` | `1000` | Distance threshold for switching to `km` (`0 ~ 10000`). |
+| `waypointDistancePrecision` | `integer` | `1` | Decimal precision for waypoint distances (`0 ~ 2`). |
+| `waypointCreateAtBottom` | `boolean` | `false` | Append newly created waypoints to the bottom of the list. |
+| `waypointSortReversed` | `boolean` | `false` | Reverse waypoint list sorting. |
+| `hideWaypointCoords` | `boolean` | `false` | Privacy mode: hide waypoint coordinates. |
+| `lightOverlayEnabled` | `boolean` | `false` | Enable light level overlay. |
+| `lightOverlayType` | `integer` | `0` | Light overlay mode (`0 ~ 3`). |
+| `lightOverlayMinLight` | `integer` | `0` | Minimum light threshold (`0 ~ 15`). |
+| `lightOverlayMaxLight` | `integer` | `0` | Maximum light threshold (`0 ~ 15`). |
+| `lightOverlayColor` | `float[4]` | — | Light overlay RGBA color. |
+| `breadcrumbsShowLines` | `boolean` | `true` | Connect breadcrumb trail points with lines. |
+| `showViewDistance` | `boolean` | `false` | Show view distance boundary overlay. |
+| `viewDistanceChunks` | `integer` | `16` | View distance radius (`2 ~ 64` chunks). |
+| `viewDistanceColor` | `float[4]` | — | View distance border RGBA color. |
+| `viewDistanceFillAlpha` | `float` | `0.08` | View distance fill opacity (`0.0 ~ 0.50`). |
+| `viewDistanceThickness` | `float` | `1.6` | View distance border thickness (`0.5 ~ 5.0`). |
+| `viewDistanceShape` | `integer` | `0` | View distance shape (`0=Square`, `1=Circle`). |
+| `showViewDistanceOnMinimap` | `boolean` | `true` | Mirror view distance overlay on minimap. |
+| `showViewDistanceLabel` | `boolean` | `true` | Show view distance label. |
+| `showSimulationDistance` | `boolean` | `false` | Show simulation distance boundary overlay. |
+| `simulationDistanceChunks` | `integer` | `8` | Simulation distance radius (`2 ~ 32` chunks). |
+| `simulationDistanceColor` | `float[4]` | — | Simulation distance border RGBA color. |
+| `simulationDistanceFillAlpha` | `float` | `0.12` | Simulation distance fill opacity (`0.0 ~ 0.50`). |
+| `simulationDistanceThickness` | `float` | `1.8` | Simulation distance border thickness (`0.5 ~ 5.0`). |
+| `simulationDistanceShape` | `integer` | `0` | Simulation distance shape (`0=Square`, `1=Circle`). |
+| `showSimulationDistanceOnMinimap` | `boolean` | `true` | Mirror simulation distance overlay on minimap. |
+| `showSimulationDistanceLabel` | `boolean` | `true` | Show simulation distance label. |
 
 ---
 

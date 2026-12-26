@@ -34,10 +34,43 @@ ChiyanMap 会把全部快捷键注册到 LeviLamina 的 `ll::input::KeyRegistry`
 - 在本模组快捷键面板中修改某一行后，该动作会自动切回 ChiyanMap 自带热键，避免双重触发；点击面板中的 **「全部改用原版键位」** 可一次性恢复由原版管理；
 - 如需完全回退到旧行为，在 `config.json` 中设置 `"useNativeKeyRegistry": false` 并重启游戏。
 
-> 注：原版设置界面中的条目名形如 `key.ChiyanMap.openBigMap`，与 `config.json` 的 `hotkeys` 键名一一对应。新增的大地图专属快捷键包括：
-> - `bigMapZoomIn`（大地图放大，默认未绑定，按住 `Ctrl` 加大步长）
-> - `bigMapZoomOut`（大地图缩小，默认未绑定，按住 `Ctrl` 加大步长）
-> - `toggleBigMapDimension`（大地图切换浏览维度，默认未绑定，按住 `Shift` 反向切换）
+> 注：原版设置界面中的条目名形如 `key.ChiyanMap.openBigMap`，与 `config.json` 的 `hotkeys` 键名一一对应。全部 **31 项**动作及默认绑定如下：
+>
+> | 键名 (`hotkeys.*`) | 默认按键 | 功能 |
+> | :--- | :--- | :--- |
+> | `openBigMap` | `M` | 打开/关闭全屏大地图（不可清除） |
+> | `openWaypointMgr` | `U` | 打开/关闭路径点管理器 |
+> | `openDeathPointMgr` | `I` | 打开/关闭死亡记录管理器 |
+> | `toggleMinimap` | `N` | 切换小地图显示 |
+> | `toggleMinimapShape` | `Y` | 切换小地图形状（圆/方） |
+> | `toggleMinimapRot` | `J` | 切换小地图旋转（随玩家/锁定北） |
+> | `holdEntities` | `Tab` | 长按临时显示/隐藏生物头像 |
+> | `toggleSeedMap` | `K` | 切换种子地图 |
+> | `enlargeMinimap` | `X` | 放大小地图（按住或切换） |
+> | `centerCamera` | `Space` | 大地图视角居中对齐玩家 |
+> | `selectExportArea` | `Shift` | 大地图框选导出 PNG |
+> | `toggleDrawingMode` | `P` | 切换大地图涂鸦模式 |
+> | `toggleBigMapUI` | `F1` | 切换大地图界面隐藏 |
+> | `toggleSlimeChunks` | 未绑定 | 切换史莱姆区块显示 |
+> | `switchWaypointSet` | 未绑定 | 切换路径点集合 |
+> | `toggleHighways` | 未绑定 | 切换主干道覆盖层 |
+> | `toggleAnarchySettings` | 未绑定 | 切换无规则设置面板 |
+> | `toggleDoubleMinZoom` | 未绑定 | 切换小地图最小变焦翻倍 |
+> | `toggleTransBg` | 未绑定 | 切换未加载区块透明背景 |
+> | `minimapZoomIn` / `minimapZoomOut` | 未绑定 | 小地图视野放大 / 缩小 |
+> | `togglePreferOwWaypoints` | 未绑定 | 切换优先显示主世界路径点 |
+> | `quickCreateWaypoint` | 未绑定 | 快捷新建路径点 |
+> | `toggleViewDistance` / `toggleSimulationDistance` | 未绑定 | 切换视距 / 模拟距离覆盖层 |
+> | `toggleFollowPlayer` | 未绑定 | 切换大地图锁定跟随玩家 |
+> | `toggle3DWaypoints` | 未绑定 | 切换游戏内 3D 路径点 |
+> | `toggleLightOverlay` | 未绑定 | 切换光照叠加层 |
+> | `bigMapZoomIn` / `bigMapZoomOut` | 未绑定 | 大地图放大 / 缩小（按住 `Ctrl` 加大步长） |
+> | `toggleBigMapDimension` | 未绑定 | 大地图切换浏览维度（按住 `Shift` 反向） |
+
+### 1.5 界面字体与交互反馈
+- **内嵌像素字体与 Unicode 强制（`uiFontMode` / `forceUnicodeFont`）**：可在内置 Minecraft 风格像素字体与系统回退之间切换，也可强制启用 Unicode 渲染。
+- **点击音效开关（`uiClickSound`）**：控制模组界面按钮与切换开关是否播放 UI 点击音效。
+- **UI 缩放解耦（`globalUIScale`）**：全局界面缩放比例独立于游戏分辨率自动推导，并支持 `0.5 ~ 2.5` 范围手动微调。
 
 ---
 

@@ -47,10 +47,17 @@ You can configure high-value survival indicators around the MiniMap perimeter:
 - **Region Coordinates**: Optionally displays the current 256×256 region file coordinates (`R: rx, rz`).
 - **Moon Phase**: Computes the 8-phase lunar cycle from elapsed game days (Full Moon, Waning Gibbous, Third Quarter, Waning Crescent, New Moon, Waxing Crescent, First Quarter, Waxing Gibbous).
 - **Live FPS**: Optionally appends the current rendering framerate (`FPS`).
+- **Dimension & Layout**: Optionally displays the dimension label (`infoShowDimension`), configures HUD text alignment (`minimapTextAlign`: left/center/right), and hides the minimap automatically under other game screens (`hideMinimapUnderScreen`).
 
-### 2.3 Compass Layering & Waypoint Opacity
-- **Compass Over Waypoints (`compassOverWaypoints`)**: Controls whether the cardinal N/S/E/W markers render above or below waypoint icons on the minimap.
+### 2.3 Compass Layering, Player Indicator & Waypoint Opacity
+- **Compass Over Waypoints (`compassOverWaypoints`)**: Controls whether the cardinal N/S/E/W markers render above or below waypoint icons on the minimap; also supports custom compass shadow color (`compassShadowColor`).
+- **Player Indicator (`mainEntityAs` / `playerArrowOpacity`)**: Choose player marker style and tune its opacity (`0.15 ~ 1.00`).
 - **Waypoint Opacity (`waypointOpacityOnMap`)**: Scales the opacity (`0.15 ~ 1.00`) of waypoint icons, labels, shadows, and backgrounds on both the minimap and world map.
+
+### 2.4 Overlays & Terrain Shading Options
+- **Light Overlay (`lightOverlay*`)**: Highlights potential mob-spawning tiles with configurable mode, min/max light thresholds (`0 ~ 15`), and RGBA color.
+- **View / Simulation Distance Overlays**: Render view distance (`showViewDistance*`) and simulation distance (`showSimulationDistance*`) borders on both the world map and minimap (shape, fill alpha, thickness, and labels).
+- **Block Coloring Details**: Toggle redstone coloring (`displayRedstone`), stained glass (`displayStainedGlass`), block transparency (`blockTransparency`), flowers (`loadFlowers`), and kelp (`showKelpOnMap`).
 
 ---
 
@@ -95,6 +102,7 @@ Fine-tune radar behavior inside the **Minimap Radar** sub-options:
 - **Lateral / Vertical Distance**: Independently limit maximum horizontal range (`0=unlimited`, up to `256`) and vertical range (`0=unlimited`, up to `128`).
 - **Hide Sneaking / Hide Spectators**: Optionally exclude sneaking actors and spectator-mode players from radar scans.
 - **Per-Category Caps**: Independently cap the maximum displayed count for **Players, Mobs, Animals, Villagers, and Ambient Creatures** (`0=unlimited`) to keep dense farms and villages clean.
+- **Additional Radar Options**: Supports reversed radar draw order (`reverseEntityRadar`), item frame tracking (`radarItemFrames`), name fallback when icons are missing (`entityIconNameFallback`), custom radar categories (`customRadarCategories`), and untamed entity color (`untamedColor`).
 
 ---
 

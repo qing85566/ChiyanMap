@@ -28,19 +28,23 @@ Welcome to the comprehensive user manual and configuration guide for **ChiyanMap
 | :--- | :--- | :--- |
 | **`M`** | Toggle Fullscreen World Map | In-game anytime |
 | **`U`** | Open / Close Waypoint Manager | In-game anytime |
+| **`I`** | Open / Close Death Point Manager | In-game anytime |
 | **`N`** | Toggle MiniMap Visibility | In-game anytime |
 | **`Y`** | Toggle MiniMap Shape (Circle ⟷ Square) | In-game anytime |
 | **`J`** | Toggle MiniMap Rotation (Player Rotation ⟷ Locked to North) | In-game anytime |
-| **`X`** | Temporarily Enlarge MiniMap | In-game anytime |
-| **`[` / `]`** | Switch to Previous / Next Waypoint Set (Toast notification) | In-game anytime |
-| **`Tab` (Hold)** | Temporarily Show / Hide Entity Heads on World Map | World Map active |
+| **`X`** | Enlarge MiniMap (Hold / Toggle) | In-game anytime |
+| **`K`** | Toggle Seed Map | In-game anytime |
+| **`P`** | Toggle Drawing Mode | World Map active |
+| **`Space`** | Center World Map on Player | World Map active |
+| **`F1`** | Toggle World Map UI Visibility | World Map active |
+| **`Tab` (Hold)** | Temporarily Show / Hide Entity Heads | MiniMap / World Map |
 | **`Shift` + Drag** | Select Box to Export High-Resolution PNG | World Map active |
 | **`Ctrl + Z`** | Undo Last Action (Drawing stroke / Hotkey rebind / Deleted waypoint recovery) | World Map / Waypoint Manager / Settings |
 | **`Ctrl + Y`** | Redo Last Undone Action (Drawing mode) | Drawing mode active |
 | **`↑ / ↓ / ← / →`** | Pan the World Map by 1 chunk (16 blocks) | World Map active, no text focus |
 | **`Esc`** | Close Current Map Interface / Cancel Key Rebinding | Mod UI active |
 
-> 💡 **Tip**: All hotkeys can be customized or bound to multi-key combinations (with `Ctrl`, `Shift`, `Alt` modifiers) by pressing **`M`** to open the World Map and clicking the **⚙️ (Settings)** icon in the top toolbar.
+> 💡 **Tip**: All 31 hotkey actions (including unbound actions such as `switchWaypointSet`, `toggleLightOverlay`, `toggleViewDistance`, `toggle3DWaypoints`, etc.) can be customized or bound to multi-key combinations (`Ctrl`, `Shift`, `Alt`) via the **⚙️ Settings** panel, or managed directly in Minecraft's native **Settings → Controls** when `useNativeKeyRegistry` is enabled. See [08-settings-and-hotkeys.md](./en/08-settings-and-hotkeys.md) for the complete list.
 
 ---
 

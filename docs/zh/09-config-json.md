@@ -27,9 +27,9 @@
     // ==========================================
     "showMiniMap": true,                // 小地图总开关 (快捷键 N)
     "isSquareMap": false,               // 小地图形状 (false: 圆形, true: 方形, 快捷键 Y)
-    "rotateMiniMap": true,              // 小地图旋转模式 (true: 随玩家旋转, false: 锁定正北, 快捷键 J)
+    "rotateMiniMap": false,             // 小地图旋转模式 (true: 随玩家旋转, false: 锁定正北, 快捷键 J)
     "miniMapScale": 1.0,                // 小地图缩放比率 (0.5 ~ 2.5)
-    "miniMapZoomRadius": 64,            // 小地图可视扫描方块半径 (16 ~ 128 格)
+    "miniMapZoomRadius": 50.0,          // 小地图可视扫描方块半径 (16 ~ 128 格)
     "minimapDoubleMinZoom": false,      // 小地图最小缩放等级翻倍开关
     "transparentMinimapBackground": false, // 小地图未探索迷雾区域是否使用完全透明背景
     "miniMapOffsetX": 16,               // 小地图相对于屏幕锚点的水平像素偏移
@@ -117,7 +117,7 @@
     "preferOverworldWaypoints": false,  // 在下界漫游时优先显示对应位置的主世界路径点
     "showDrawingsOnMinimap": true,      // 小地图是否同步显示大地图的矢量标绘笔迹
     "onlyShowCurrentWaypointSet": false, // 是否仅显示当前选中的路径点集合 (屏蔽其它集合)
-    "currentWaypointSet": "default",    // 当前激活的路径点集合名称 (默认: default)
+    "currentWaypointSet": "gui.chiyan_default", // 当前激活的路径点集合标识
     "autoRemoveDeathpoints": false,     // 玩家靠近死亡点遗址 6 格内捡包后是否自动销毁记录
     "show3DWaypoints": true,            // 是否在主游戏三维世界中渲染悬浮路径点标牌
     "show3DWaypointBeams": true,        // 是否在主游戏三维世界中投射冲天光柱
@@ -368,8 +368,8 @@
 | :--- | :--- | :--- | :--- |
 | `useNativeBeaconBeams` | `boolean` | `true` | 使用原版方块实体渲染管线绘制真实信标光柱。 |
 | `show3DWaypoints` | `boolean` | `true` | 在 3D 世界中渲染路径点悬浮文字指示牌。 |
-| `waypoint3DMaxDistance` | `float` | `2048.0` | 3D 指示牌最远渲染距离（格）。超出后自动隐藏。 |
-| `autoRemoveDeathpoints` | `boolean` | `false` | 拾回掉落物（靠近死亡点）后自动清理该死亡记录。 |
+| `waypoint3DMaxDistance` | `integer` | `5000` | 3D 指示牌最远渲染距离（格，`0 ~ 10000`）。超出后自动隐藏。 |
+| `autoRemoveDeathpoints` | `boolean` | `true` | 拾回掉落物（靠近死亡点）后自动清理该死亡记录。 |
 
 ### 新增配置项补充说明
 
@@ -413,6 +413,65 @@
 | `infoShowRegionCoords` | `boolean` | `false` | 小地图 HUD 显示当前 Region 区域坐标（`R: rx, rz`）。 |
 | `compassOverWaypoints` | `boolean` | `true` | 小地图指南针是否绘制在路径点之上。 |
 | `waypointOpacityOnMap` | `float` | `1.0` | 小地图与大地图上的路径点透明度（`0.15 ~ 1.00`）。 |
+
+### 更多配置项补充（按 `LanguageManager.cpp` / `SpecialGridManager.cpp` 校对）
+
+| 字段名 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `miniMapOpacity` | `float` | `1.0` | 小地图整体不透明度（`0.15 ~ 1.0`）。 |
+| `minimapTextAlign` | `integer` | `1` | 小地图信息栏文本对齐（`0=左`，`1=中`，`2=右`）。 |
+| `hideMinimapUnderScreen` | `boolean` | `true` | 打开游戏内其他界面时自动隐藏小地图。 |
+| `centeredEnlarged` | `boolean` | `false` | 放大小地图时是否居中显示。 |
+| `zoomedOutEnlarged` | `boolean` | `true` | 放大小地图时是否拉远视野范围。 |
+| `caveZoom` | `float` | `1.0` | 洞穴模式附加缩放倍率（`1.0 ~ 3.0`）。 |
+| `infoShowDimension` | `boolean` | `false` | 小地图信息栏显示当前维度名称。 |
+| `mainEntityAs` | `integer` | `0` | 玩家自身标记样式（`0 ~ 2`）。 |
+| `playerArrowOpacity` | `float` | `1.0` | 玩家箭头不透明度（`0.15 ~ 1.0`）。 |
+| `compassShadowColor` | `float[4]` | — | 小地图罗盘文字阴影 RGBA 颜色。 |
+| `chunkGridLineWidth` | `float` | `1.0` | 区块网格线宽（`0.5 ~ 4.0`）。 |
+| `blockTransparency` | `boolean` | `true` | 启用方块透明混合着色。 |
+| `displayRedstone` | `boolean` | `true` | 在地图上显示红石着色。 |
+| `showKelpOnMap` | `boolean` | `true` | 在地图上显示海带着色。 |
+| `uiFontMode` | `integer` | `0` | 界面字体模式（`0=默认/内嵌像素字体`，`1=回退模式`）。 |
+| `forceUnicodeFont` | `boolean` | `false` | 强制使用 Unicode 字体渲染。 |
+| `uiClickSound` | `boolean` | `true` | 模组界面按钮点击音效开关。 |
+| `closeBigMapAfterTeleport` | `boolean` | `true` | 大地图传送后自动关闭大地图。 |
+| `teleportDefaultCommand` | `string` | `"/tp @s {x} {y} {z}"` | 默认同维度传送命令模板。 |
+| `partialYTeleportation` | `boolean` | `false` | 是否启用小数 Y 坐标传送。 |
+| `partialYOffset` | `float` | `0.0` | 小数 Y 坐标传送偏移量（`-10.0 ~ 10.0`）。 |
+| `reverseEntityRadar` | `boolean` | `false` | 反转实体雷达绘制先后层级。 |
+| `entityIconNameFallback` | `boolean` | `false` | 实体缺少头像图标时回退显示名称。 |
+| `radarItemFrames` | `boolean` | `false` | 雷达是否显示物品展示框。 |
+| `customRadarCategories` | `array` | `[]` | 自定义雷达分类数组（含 `name`、`patterns`、`enabled`、`showIcon`、`showName`、`dotColor`）。 |
+| `untamedColor` | `float[4]` | — | 未驯服实体标识 RGBA 颜色。 |
+| `waypoint3DMinDistance` | `integer` | `0` | 3D 航点最小显示距离（`0 ~ 500`）。 |
+| `waypointDistanceKmThreshold` | `integer` | `1000` | 航点距离切换为千米（`km`）的阈值（`0 ~ 10000`）。 |
+| `waypointDistancePrecision` | `integer` | `1` | 航点距离显示小数位数（`0 ~ 2`）。 |
+| `waypointCreateAtBottom` | `boolean` | `false` | 新建路径点是否追加至列表底部。 |
+| `waypointSortReversed` | `boolean` | `false` | 是否反转路径点列表排序。 |
+| `hideWaypointCoords` | `boolean` | `false` | 隐私模式：隐藏路径点坐标显示。 |
+| `lightOverlayEnabled` | `boolean` | `false` | 启用光照叠加层。 |
+| `lightOverlayType` | `integer` | `0` | 光照叠加层类型（`0 ~ 3`）。 |
+| `lightOverlayMinLight` | `integer` | `0` | 光照叠加层最小阈值（`0 ~ 15`）。 |
+| `lightOverlayMaxLight` | `integer` | `0` | 光照叠加层最大阈值（`0 ~ 15`）。 |
+| `lightOverlayColor` | `float[4]` | — | 光照叠加层 RGBA 颜色。 |
+| `breadcrumbsShowLines` | `boolean` | `true` | 是否以折线连接移动足迹点。 |
+| `showViewDistance` | `boolean` | `false` | 在大地图显示视距范围边界。 |
+| `viewDistanceChunks` | `integer` | `16` | 视距范围半径（`2 ~ 64` 区块）。 |
+| `viewDistanceColor` | `float[4]` | — | 视距范围边框 RGBA 颜色。 |
+| `viewDistanceFillAlpha` | `float` | `0.08` | 视距范围内部填充透明度（`0.0 ~ 0.50`）。 |
+| `viewDistanceThickness` | `float` | `1.6` | 视距范围边框线宽（`0.5 ~ 5.0`）。 |
+| `viewDistanceShape` | `integer` | `0` | 视距范围形状（`0=方形`，`1=圆形`）。 |
+| `showViewDistanceOnMinimap` | `boolean` | `true` | 在小地图同步显示视距范围。 |
+| `showViewDistanceLabel` | `boolean` | `true` | 显示视距范围文字标签。 |
+| `showSimulationDistance` | `boolean` | `false` | 在大地图显示模拟距离边界。 |
+| `simulationDistanceChunks` | `integer` | `8` | 模拟距离半径（`2 ~ 32` 区块）。 |
+| `simulationDistanceColor` | `float[4]` | — | 模拟距离边框 RGBA 颜色。 |
+| `simulationDistanceFillAlpha` | `float` | `0.12` | 模拟距离内部填充透明度（`0.0 ~ 0.50`）。 |
+| `simulationDistanceThickness` | `float` | `1.8` | 模拟距离边框线宽（`0.5 ~ 5.0`）。 |
+| `simulationDistanceShape` | `integer` | `0` | 模拟距离形状（`0=方形`，`1=圆形`）。 |
+| `showSimulationDistanceOnMinimap` | `boolean` | `true` | 在小地图同步显示模拟距离。 |
+| `showSimulationDistanceLabel` | `boolean` | `true` | 显示模拟距离文字标签。 |
 
 ---
 

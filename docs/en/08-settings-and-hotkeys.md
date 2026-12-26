@@ -34,10 +34,43 @@ ChiyanMap registers every hotkey with LeviLamina's `ll::input::KeyRegistry`, whi
 - Editing a row in ChiyanMap's Hotkeys tab switches that action back to the built-in hotkey system to avoid double triggering. Use **"Use vanilla bindings for all"** in the panel to hand every action back to the game.
 - To fully revert to the legacy behaviour, set `"useNativeKeyRegistry": false` in `config.json` and restart the game.
 
-> Entries in the vanilla controls screen are named `key.ChiyanMap.openBigMap` etc., matching the keys under `hotkeys` in `config.json`. Additional world-map hotkeys include:
-> - `bigMapZoomIn` (World Map Zoom In, unbound by default; hold `Ctrl` for larger step)
-> - `bigMapZoomOut` (World Map Zoom Out, unbound by default; hold `Ctrl` for larger step)
-> - `toggleBigMapDimension` (Toggle Map Dimension, unbound by default; hold `Shift` to reverse)
+> Entries in the vanilla controls screen are named `key.ChiyanMap.openBigMap` etc., matching the keys under `hotkeys` in `config.json`. All **31 actions** and their default bindings are listed below:
+>
+> | Key (`hotkeys.*`) | Default | Action |
+> | :--- | :--- | :--- |
+> | `openBigMap` | `M` | Toggle Fullscreen World Map (cannot be cleared) |
+> | `openWaypointMgr` | `U` | Toggle Waypoint Manager |
+> | `openDeathPointMgr` | `I` | Toggle Death Point Manager |
+> | `toggleMinimap` | `N` | Toggle MiniMap Visibility |
+> | `toggleMinimapShape` | `Y` | Toggle MiniMap Shape (Circle / Square) |
+> | `toggleMinimapRot` | `J` | Toggle MiniMap Rotation (Player / North) |
+> | `holdEntities` | `Tab` | Hold to Temporarily Show/Hide Entity Heads |
+> | `toggleSeedMap` | `K` | Toggle Seed Map |
+> | `enlargeMinimap` | `X` | Enlarge MiniMap (Hold / Toggle) |
+> | `centerCamera` | `Space` | Center World Map on Player |
+> | `selectExportArea` | `Shift` | Box-Select Area to Export PNG |
+> | `toggleDrawingMode` | `P` | Toggle Drawing Mode on World Map |
+> | `toggleBigMapUI` | `F1` | Toggle World Map UI Visibility |
+> | `toggleSlimeChunks` | Unbound | Toggle Slime Chunks Overlay |
+> | `switchWaypointSet` | Unbound | Switch Waypoint Set |
+> | `toggleHighways` | Unbound | Toggle Highways Overlay |
+> | `toggleAnarchySettings` | Unbound | Toggle Anarchy Settings Panel |
+> | `toggleDoubleMinZoom` | Unbound | Toggle Double Minimum MiniMap Zoom |
+> | `toggleTransBg` | Unbound | Toggle Transparent Unloaded Background |
+> | `minimapZoomIn` / `minimapZoomOut` | Unbound | MiniMap Zoom In / Out |
+> | `togglePreferOwWaypoints` | Unbound | Toggle Prefer Overworld Waypoints |
+> | `quickCreateWaypoint` | Unbound | Quick Create Waypoint |
+> | `toggleViewDistance` / `toggleSimulationDistance` | Unbound | Toggle View / Simulation Distance Overlay |
+> | `toggleFollowPlayer` | Unbound | Toggle Follow Player on World Map |
+> | `toggle3DWaypoints` | Unbound | Toggle In-Game 3D Waypoints |
+> | `toggleLightOverlay` | Unbound | Toggle Light Level Overlay |
+> | `bigMapZoomIn` / `bigMapZoomOut` | Unbound | World Map Zoom In / Out (hold `Ctrl` for larger step) |
+> | `toggleBigMapDimension` | Unbound | Cycle Map Dimension (hold `Shift` to reverse) |
+
+### 1.5 UI Fonts & Feedback
+- **Embedded Pixel Font & Force Unicode (`uiFontMode` / `forceUnicodeFont`)**: Switch between the built-in Minecraft-style pixel font and fallback rendering, or force Unicode glyphs.
+- **UI Click Sound (`uiClickSound`)**: Toggle button and switch click audio feedback inside mod panels.
+- **Decoupled UI Scaling (`globalUIScale`)**: Global interface scaling adapts to screen resolution automatically and can be fine-tuned between `0.5` and `2.5`.
 
 ---
 

@@ -27,7 +27,8 @@ Toggle between three rendering modes right next to the top dimension bar:
 
 ### 1.3 Privacy, Visual, Teleport & Performance Switches
 - **Privacy & Visuals**: Independently toggle cursor coordinates, player arrow, title zoom level, cursor-to-player distance (with standalone `bigMapDistancePrecision`), cursor biome, cave `Top Y`, and server chunk radius overlay.
-- **Teleport Controls**: Master `allowMapTeleport` switch plus separate templates for default, cross-dimension (`{d}`, `{x}`, `{y}`, `{z}`), and player (`{name}`) teleport commands.
+- **Teleport Controls**: Master `allowMapTeleport` switch, `closeBigMapAfterTeleport`, fractional Y teleportation with offset (`partialYTeleportation` / `partialYOffset`), plus separate templates for default, cross-dimension (`{d}`, `{x}`, `{y}`, `{z}`), and player (`{name}`) teleport commands.
+- **Local World Save Rendering & Auto-Sync**: The built-in `WorldSaveScanner` reads local Bedrock world saves directly to populate existing terrain and automatically syncs maps on first world entry.
 - **Performance & Locks**: **Force Fast Writing** (higher scan budget and shorter save interval), **Ignore Map File Locks** (multi-instance warning), and **Skip World Render (Experimental)** while the fullscreen map is open.
 
 ### 1.4 Precise Coordinate Jumping (Goto Coordinates)
