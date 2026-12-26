@@ -23,10 +23,25 @@ namespace MapRenderState {
     inline bool bigMapShowDisabledWaypoints = true; // 全屏大地图显示已禁用的路径点 (半透明，持久化)
     inline bool showChunkGrid = false;     // 区块网格显示开关 (小地图 + 大地图共用，图标按钮切换，持久化)
     inline bool bigMapShowHoverBox = true; // 全屏大地图鼠标悬停区块选框显示开关 (持久化)
+    inline bool bigMapShowCursorCoords = true;  // 全屏大地图显示光标坐标栏
+    inline bool bigMapRenderPlayerArrow = true; // 全屏大地图显示自身玩家箭头
+    inline bool bigMapDisplayZoomLevel = true;  // 全屏大地图标题显示缩放倍率
+    inline bool bigMapDisplayDistances = false; // 全屏大地图光标栏附加距玩家距离
+    inline int  bigMapDistancePrecision = 1;    // 全屏大地图距离小数位数 (0~2)
+    inline bool bigMapShowHoveredBiome = true;  // 全屏大地图顶部显示光标悬停生物群系
+    inline bool bigMapUnlimitedZoomIn = false;  // 全屏大地图无限制放大 (最大 200.0x)
+    inline bool bigMapUnlimitedZoomOut = false; // 全屏大地图无限制缩小 (最小 0.001x)
+    inline bool bigMapDisplayCaveTopY = true;   // 全屏大地图洞穴视图标题栏显示 Top Y
+    inline float GetBigMapMinZoom() { return bigMapUnlimitedZoomOut ? 0.001f : 0.01f; }
+    inline float GetBigMapMaxZoom() { return bigMapUnlimitedZoomIn ? 200.0f : 50.0f; }
     inline bool bigMapHideUI = false;      // 大地图全套界面隐藏状态 (按 F1 切换)
     inline bool bigMapFollowPlayer = true; // [锁定跟随玩家] 大地图锁定跟随玩家视角 (持久化，默认开)
     inline bool closeBigMapAfterTeleport = true; // [传送后关闭大地图] 在全屏大地图选点传送后是否自动关闭大地图 (持久化，默认开)
+    inline bool allowMapTeleport = true;         // 地图传送总开关 (持久化，默认开)
+    inline bool ignoreMapLocks = false;          // 忽略跨进程缓存文件锁 (.cache.lock)
     inline char teleportDefaultCommand[128] = "/tp @s {x} {y} {z}"; // 自定义传送命令模板
+    inline char teleportDefaultCommandDimension[160] = "/execute in {d} run tp @s {x} {y} {z}"; // 跨维度传送命令模板
+    inline char teleportDefaultCommandPlayer[128] = "/tp @s {name}"; // 传送到玩家命令模板
     inline bool partialYTeleportation = false;   // 传送时使用 Y 坐标偏移
     inline float partialYOffset = 0.0f;          // Y 偏移量 (-10.0 ~ +10.0)
 
@@ -47,6 +62,41 @@ namespace MapRenderState {
         replaceAll("{x}", bx);
         replaceAll("{y}", by);
         replaceAll("{z}", bz);
+        return tpl;
+    }
+
+    inline std::string FormatDimensionTeleportCommand(const std::string& dimName, float x, float y, float z) {
+        float finalY = partialYTeleportation ? (y + partialYOffset) : y;
+        char bx[32], by[32], bz[32];
+        snprintf(bx, sizeof(bx), "%.2f", x);
+        snprintf(by, sizeof(by), "%.2f", finalY);
+        snprintf(bz, sizeof(bz), "%.2f", z);
+        std::string tpl = (teleportDefaultCommandDimension[0] != '\0')
+            ? teleportDefaultCommandDimension
+            : "/execute in {d} run tp @s {x} {y} {z}";
+        auto replaceAll = [&](const std::string& from, const std::string& to) {
+            size_t pos = 0;
+            while ((pos = tpl.find(from, pos)) != std::string::npos) {
+                tpl.replace(pos, from.length(), to);
+                pos += to.length();
+            }
+        };
+        replaceAll("{d}", dimName);
+        replaceAll("{x}", bx);
+        replaceAll("{y}", by);
+        replaceAll("{z}", bz);
+        return tpl;
+    }
+
+    inline std::string FormatPlayerTeleportCommand(const std::string& playerName) {
+        std::string tpl = (teleportDefaultCommandPlayer[0] != '\0')
+            ? teleportDefaultCommandPlayer
+            : "/tp @s {name}";
+        size_t pos = 0;
+        while ((pos = tpl.find("{name}", pos)) != std::string::npos) {
+            tpl.replace(pos, 6, playerName);
+            pos += playerName.length();
+        }
         return tpl;
     }
 
@@ -161,7 +211,7 @@ namespace MapRenderState {
     inline void RestoreDimCamera(int targetDim, int fromDim, float smoothPX, float smoothPZ) {
         if (targetDim < 0 || targetDim >= 3) return;
         if (dimCameraStates[targetDim].initialized) {
-            bigMapZoom = std::clamp(dimCameraStates[targetDim].zoom, 0.01f, 50.0f);
+            bigMapZoom = std::clamp(dimCameraStates[targetDim].zoom, GetBigMapMinZoom(), GetBigMapMaxZoom());
             float targetWx = dimCameraStates[targetDim].centerWx;
             float targetWz = dimCameraStates[targetDim].centerWz;
             bigMapOffsetX = (smoothPX - targetWx) * bigMapZoom;
@@ -263,6 +313,7 @@ namespace MapRenderState {
     inline bool showDeathPointUI = false;
     inline int waypointSortMode = 0; // 0=时间(最近), 1=时间(最远), 2=名称A-Z, 3=名称Z-A, 4=距离近-远, 5=距离远-近, 6=手动排序, 7=首字母, 8=视角角距离
     inline bool waypointSortReversed = false; // 反转路径点排序顺序
+    inline bool waypointSearchRegex = false;  // 路径点搜索启用正则表达式
     inline std::string waypointFolderFilter = ""; // ""=全部文件夹, "__ROOT__"=未分类, 其他=文件夹名
 
     // [新增] 小地图路径点显示开关 (独立于路径点 enabled 属性，控制是否在小地图上绘制)
@@ -285,6 +336,7 @@ namespace MapRenderState {
     inline bool exportMultipleImages = false;   // 多张无缩放图像 (持久化，默认关)
     inline bool exportNighttime = false;        // 夜间模式导出 (持久化，默认关)
     inline bool exportOpenFolder = true;        // 导出后自动打开所在文件夹 (持久化，默认开)
+    inline bool exportIncludeHighlights = false;// 导出 PNG 时叠加当前高亮层（史莱姆区块/网格）
     inline int  exportScaleDownSquare = 20;     // 单张图像最大尺寸 (0=不限制, 1..90=NxN 区域，持久化，默认20)
     inline std::atomic<int> exportStage{0};     // 0=Idle, 1=Exporting, 2=Finished
     inline std::atomic<int> exportResultType{-1}; // -1=None, 0=SUCCESS, 1=EMPTY, 2=NOT_PREPARED, 3=TOO_BIG, 4=OUT_OF_MEMORY, 5=IO_EXCEPTION, 6=CANCELED
@@ -370,6 +422,9 @@ namespace MapRenderState {
         Hotkey toggleFollowPlayer      = { 0, 0 };    // 切换大地图锁定跟随 (默认未绑定)
         Hotkey toggle3DWaypoints       = { 0, 0 };    // 切换游戏内 3D 路径点 (默认未绑定)
         Hotkey toggleLightOverlay      = { 0, 0 };    // 切换光照叠加层 (默认未绑定)
+        Hotkey bigMapZoomIn            = { 0, 0 };    // 大地图放大 (默认未绑定)
+        Hotkey bigMapZoomOut           = { 0, 0 };    // 大地图缩小 (默认未绑定)
+        Hotkey toggleBigMapDimension   = { 0, 0 };    // 大地图切换浏览维度 (Shift 反向，默认未绑定)
 
         // 系统预设默认值 (单一来源，供"单行重置"与"全部重置"共用)
         static constexpr HotkeyBindings Defaults() {
@@ -399,6 +454,9 @@ namespace MapRenderState {
                 { 0, 0 },
                 { 0, 0 },
                 { 0x70, 0 },
+                { 0, 0 },
+                { 0, 0 },
+                { 0, 0 },
                 { 0, 0 },
                 { 0, 0 },
                 { 0, 0 }
@@ -835,7 +893,9 @@ namespace MapRenderState {
     inline int  g_mapWritingDistance = 0;      // 地图写入最大距离限制 (Map Writing Distance): 0 = 无限制(跟随完整扫描半径), 1 ~ 32 区块
     inline bool g_ignoreHeightmaps = false;    // 忽略服务端高度图 (Ignore Server Heightmaps): 开启后强制从高处向下逐格扫描真实顶面方块
     inline int  g_maxLoadedRegions = 512;      // 内存最大驻留区域数 (Max Loaded Regions): 64 ~ 4096 (超出后自动按 LRU 淘汰落盘释放内存)
-    inline bool g_multiLevelPyramid = true;    // 四叉树多级金字塔纹理 (BranchLeveledRegion LOD): 大幅缩小时自动合并 2x2 / 4x4 区域降采样渲染
+    inline bool g_multiLevelPyramid = true;    // 四叉树多级金字塔纹理
+    inline bool forceFastMapWriting = false;   // 强制快速写入（提升扫描与落盘频率）
+    inline bool skipWorldRender = false;       // 打开全屏大地图时跳过底层世界渲染（实验性） (BranchLeveledRegion LOD): 大幅缩小时自动合并 2x2 / 4x4 区域降采样渲染
 
     // 当前全屏大地图视口覆盖的区域范围 (供 Reload Viewed Regions 使用)
     inline int g_viewedMinRx = 0;
@@ -1234,6 +1294,15 @@ namespace MapRenderState {
         bigMapFollowPlayer = true;
         closeBigMapAfterTeleport = true;
         bigMapShowHoverBox = true;
+        bigMapShowCursorCoords = true;
+        bigMapRenderPlayerArrow = true;
+        bigMapDisplayZoomLevel = true;
+        bigMapDisplayDistances = false;
+        bigMapDistancePrecision = 1;
+        bigMapShowHoveredBiome = true;
+        bigMapUnlimitedZoomIn = false;
+        bigMapUnlimitedZoomOut = false;
+        bigMapDisplayCaveTopY = true;
         bigMapShowEntities = false;
         bigMapEntityScale = 1.0f;
         bigMapShowMarkers = true;
@@ -1267,6 +1336,8 @@ namespace MapRenderState {
         g_mapWritingDistance = 0;
         g_ignoreHeightmaps = false;
         g_multiLevelPyramid = true;
+        forceFastMapWriting = false;
+        skipWorldRender = false;
         g_maxLoadedRegions = 512;
         clearGPUCache.store(true);
         forceRescan.store(true);
@@ -1281,6 +1352,10 @@ namespace MapRenderState {
         uiClickSound = true;
         bigMapWaypointDrawerOpen = false;
         bigMapCloseDrawerAfterHop = false;
+        allowMapTeleport = true;
+        ignoreMapLocks = false;
+        exportIncludeHighlights = false;
+        waypointSearchRegex = false;
         g_hotkeys = HotkeyBindings::Defaults();
     }
 }

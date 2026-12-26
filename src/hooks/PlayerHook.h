@@ -22,6 +22,7 @@
 #include <safetyhook.hpp>
 #include "hooks/BRDInterop.h"
 #include <mc/client/game/ClientInstance.h>
+#include <mc/client/renderer/game/LevelRenderer.h>
 #include <mc/client/player/LocalPlayer.h>
 #include <mc/world/actor/player/Player.h>
 #include <mc/deps/core/math/Color.h>
@@ -3085,6 +3086,9 @@ LL_TYPE_INSTANCE_HOOK(
         // ==========================================
         // [地表直达传送·增强版] 三级地表Y识别 + 两阶段探测 + 五道安全防线
         // ==========================================
+        if (MapRenderState::triggerTeleport.load() && !MapRenderState::allowMapTeleport) {
+            MapRenderState::triggerTeleport.store(false);
+        }
         if (MapRenderState::triggerTeleport.load()) {
             float targetX = MapRenderState::tpTargetX;
             float targetY = MapRenderState::tpTargetY;
@@ -3133,10 +3137,8 @@ LL_TYPE_INSTANCE_HOOK(
                     else finalY = 70.0f;                // 默认海平面附近
                 }
 
-                char coordBuf[160];
-                std::snprintf(coordBuf, sizeof(coordBuf), "/execute in %s run tp @s %.2f %.2f %.2f",
-                              dimName.c_str(), targetX, finalY, targetZ);
-                SendServerCommand(*player, coordBuf);
+                std::string dimCmd = MapRenderState::FormatDimensionTeleportCommand(dimName, targetX, finalY, targetZ);
+                SendServerCommand(*player, dimCmd);
                 if (MapRenderState::teleportFailNotifier) {
                     s_tpWatchActive = true;
                     s_tpWatchStartTime = std::chrono::steady_clock::now();
@@ -4019,10 +4021,15 @@ LL_TYPE_INSTANCE_HOOK(
         bool currentUIState = MapRenderState::IsUIActive();
         static bool s_wasForeground = true;
         HWND currentHwnd = FindWindowW(L"Bedrock", L"Minecraft");
-
         if (!currentHwnd) currentHwnd = FindWindowW(L"Bedrock", NULL);
-        if (!currentHwnd) currentHwnd = GetForegroundWindow();
-        bool isForeground = (currentHwnd && GetForegroundWindow() == currentHwnd);
+        if (!currentHwnd) currentHwnd = FindWindowW(L"Minecraft", NULL);
+        HWND fgHwnd = GetForegroundWindow();
+        bool isForeground = (currentHwnd != nullptr && fgHwnd == currentHwnd && !IsIconic(currentHwnd));
+        if (!currentHwnd && fgHwnd != nullptr) {
+            DWORD fgPid = 0;
+            GetWindowThreadProcessId(fgHwnd, &fgPid);
+            isForeground = (fgPid == GetCurrentProcessId() && !IsIconic(fgHwnd));
+        }
         bool justRegainedFocus = (isForeground && !s_wasForeground);
         s_wasForeground = isForeground;
 
@@ -4052,7 +4059,7 @@ LL_TYPE_INSTANCE_HOOK(
                 this->grabMouse();
                 CursorHelper::SafeHideHardwareCursor();
             }
-        } else if (currentUIState) {
+        } else if (currentUIState && isForeground) {
             // 持续防护：若界面开启期间由于切屏或游戏底层事件导致光标被意外重新捕获，定期重新确保释放
             static uint32_t s_releaseMouseCounter = 0;
             if (++s_releaseMouseCounter % 20 == 0) {
@@ -4548,18 +4555,20 @@ LL_TYPE_INSTANCE_HOOK(
                         }
 
                         auto now = std::chrono::high_resolution_clock::now();
-                        int maxMicroSec = 1500;
+                        int maxMicroSec = MapRenderState::forceFastMapWriting ? 6000 : 1500;
                         if (std::chrono::duration_cast<std::chrono::microseconds>(now - scanStartTime).count() > maxMicroSec) {
                             timeBudgetExceeded = true;
                             break;
                         }
                     }
 
-                    // 增量周期性提交 (每 80ms 前台纹理更新，每 500ms 异步磁盘缓存提交)，实现高频平滑渲染与持久化两不误
+                    // 增量周期性提交 (默认 80ms/500ms；快速写入模式下 25ms/200ms)
                     static auto s_lastCaveCommit = std::chrono::steady_clock::now();
                     static auto s_lastCaveCacheCommit = std::chrono::steady_clock::now();
                     auto nowCave = std::chrono::steady_clock::now();
-                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowCave - s_lastCaveCommit).count() >= 80) {
+                    long long caveTexIntervalMs = MapRenderState::forceFastMapWriting ? 25 : 80;
+                    long long caveCacheIntervalMs = MapRenderState::forceFastMapWriting ? 200 : 500;
+                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowCave - s_lastCaveCommit).count() >= caveTexIntervalMs) {
                         s_lastCaveCommit = nowCave;
                         std::lock_guard<std::mutex> lock(g_mapDataMutex);
                         std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
@@ -4569,7 +4578,7 @@ LL_TYPE_INSTANCE_HOOK(
                         g_lastRenderZ = g_currentScanZ;
                         g_mapDataUpdated.store(true);
                     }
-                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowCave - s_lastCaveCacheCommit).count() >= 500) {
+                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowCave - s_lastCaveCacheCommit).count() >= caveCacheIntervalMs) {
                         s_lastCaveCacheCommit = nowCave;
                         if (g_scanDimension == MapRenderState::currentDimensionId &&
                             g_scanDimension == MapCacheManager::GetLoadedDimensionId()) {
@@ -5088,18 +5097,20 @@ LL_TYPE_INSTANCE_HOOK(
                         }
 
                         auto now = std::chrono::high_resolution_clock::now();
-                        int maxMicroSec = 1500;
+                        int maxMicroSec = MapRenderState::forceFastMapWriting ? 6000 : 1500;
                         if (std::chrono::duration_cast<std::chrono::microseconds>(now - scanStartTime).count() > maxMicroSec) {
                             timeBudgetExceeded = true;
                             break;
                         }
                     }
 
-                    // 增量周期性提交 (每 80ms 前台纹理更新，每 500ms 异步磁盘缓存提交)，实现高频平滑渲染与持久化两不误
+                    // 增量周期性提交 (默认 80ms/500ms；快速写入模式下 25ms/200ms)
                     static auto s_lastSurfaceCommit = std::chrono::steady_clock::now();
                     static auto s_lastSurfaceCacheCommit = std::chrono::steady_clock::now();
                     auto nowSurface = std::chrono::steady_clock::now();
-                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowSurface - s_lastSurfaceCommit).count() >= 80) {
+                    long long surfTexIntervalMs = MapRenderState::forceFastMapWriting ? 25 : 80;
+                    long long surfCacheIntervalMs = MapRenderState::forceFastMapWriting ? 200 : 500;
+                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowSurface - s_lastSurfaceCommit).count() >= surfTexIntervalMs) {
                         s_lastSurfaceCommit = nowSurface;
                         std::lock_guard<std::mutex> lock(g_mapDataMutex);
                         std::memcpy(g_mapHeights, g_mapHeightsBack, sizeof(g_mapHeights));
@@ -5109,7 +5120,7 @@ LL_TYPE_INSTANCE_HOOK(
                         g_lastRenderZ = g_currentScanZ;
                         g_mapDataUpdated.store(true);
                     }
-                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowSurface - s_lastSurfaceCacheCommit).count() >= 500) {
+                    if (std::chrono::duration_cast<std::chrono::milliseconds>(nowSurface - s_lastSurfaceCacheCommit).count() >= surfCacheIntervalMs) {
                         s_lastSurfaceCacheCommit = nowSurface;
                         if (g_scanDimension == MapRenderState::currentDimensionId &&
                             g_scanDimension == MapCacheManager::GetLoadedDimensionId()) {
@@ -5561,4 +5572,23 @@ LL_TYPE_INSTANCE_HOOK(
     if (MapRenderState::g_isShuttingDown.load()) return origin(item, handSlot);
     if (MapRenderState::IsUIActive()) return false;
     return origin(item, handSlot);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    LevelRendererRenderLevelHook,
+    ll::memory::HookPriority::Normal,
+    LevelRenderer,
+    &LevelRenderer::renderLevel,
+    void,
+    ScreenContext&           screenContext,
+    FrameRenderObject const& renderObj
+) {
+    if (!MapRenderState::g_isShuttingDown.load() &&
+        MapRenderState::skipWorldRender &&
+        MapRenderState::showBigMap &&
+        !MapRenderState::showExportPNGScreen &&
+        g_hasPlayer) {
+        return;
+    }
+    origin(screenContext, renderObj);
 }

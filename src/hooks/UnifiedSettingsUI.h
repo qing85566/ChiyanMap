@@ -517,16 +517,56 @@ namespace UnifiedSettingsUI {
         bool mFollow    = MatchSettingFilter(f, { LanguageManager::GetText("BIGMAP_FOLLOW_PLAYER"), LanguageManager::GetText("BIGMAP_FOLLOW_PLAYER_DESC"), "follow", "player", "跟随", "锁定" });
         bool mCloseTp   = MatchSettingFilter(f, { SafeLang("CLOSE_BIGMAP_AFTER_TP", "Close Map After Teleport"), SafeLang("CLOSE_BIGMAP_AFTER_TP_DESC", "Automatically close the world map after teleporting."), "teleport", "close", "传送", "关闭" });
         bool mHover     = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_BIGMAP_HOVER_BOX"), "hover", "悬停", "选框" });
-        bool mEnt       = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_BIGMAP_ENTITIES"), "entity", "entities", "实体", "雷达", "player", "hostile", "friendly", "item", "scale" });
-        bool mMarkers   = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_BIGMAP_MARKERS"), "marker", "waypoint", "路径点", "标记", "distance", "background", "declutter" });
+        bool mEnt       = MatchSettingFilter(f, {
+            LanguageManager::GetText("SHOW_BIGMAP_ENTITIES"),
+            LanguageManager::GetText("BIGMAP_ENTITY_SCALE"),
+            LanguageManager::GetText("RADAR_SHOW_PLAYERS"),
+            LanguageManager::GetText("RADAR_SHOW_HOSTILE"),
+            LanguageManager::GetText("RADAR_SHOW_FRIENDLY"),
+            LanguageManager::GetText("RADAR_SHOW_ITEMS"),
+            "entity", "entities", "实体", "雷达", "player", "hostile", "friendly", "item", "scale"
+        });
+        bool mMarkers   = MatchSettingFilter(f, {
+            LanguageManager::GetText("SHOW_BIGMAP_MARKERS"),
+            LanguageManager::GetText("BIGMAP_WAYPOINT_SCALE"),
+            LanguageManager::GetText("MIN_ZOOM_LOCAL_WAYPOINTS"),
+            LanguageManager::GetText("AUTO_HIDE_LABELS_FAR_ZOOM"),
+            LanguageManager::GetText("DECLUTTER_WAYPOINTS"),
+            LanguageManager::GetText("RENDER_WAYPOINT_BG"),
+            LanguageManager::GetText("SHOW_WAYPOINT_DISTANCE"),
+            LanguageManager::GetText("HIDE_WP_COORDS"),
+            "marker", "waypoint", "路径点", "标记", "distance", "background", "declutter"
+        });
         bool mDisabled  = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_DISABLED_WAYPOINTS"), "disabled", "已禁用" });
         bool mPreferOw  = MatchSettingFilter(f, { LanguageManager::GetText("PREFER_OVERWORLD_WAYPOINTS"), "overworld", "nether", "主世界", "下界" });
         bool mWpScale   = MatchSettingFilter(f, { LanguageManager::GetText("BIGMAP_WAYPOINT_SCALE"), "scale", "路径点大小" });
         bool mMinZoom   = MatchSettingFilter(f, { LanguageManager::GetText("MIN_ZOOM_LOCAL_WAYPOINTS"), "zoom", "近处" });
         bool mGrid      = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_CHUNK_GRID"), "chunk", "grid", "区块", "网格" });
         bool mFootsteps = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_FOOTSTEPS"), "footsteps", "轨迹", "足迹" });
-        bool mZoomBtns  = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_ZOOM_BUTTONS"), "zoom", "button", "按钮" });
-        bool mArrow     = MatchSettingFilter(f, { LanguageManager::GetText("ARROW_COLOR"), LanguageManager::GetText("PLAYER_ARROW_SCALE"), "arrow", "箭头", "颜色" });
+        bool mZoomBtns  = MatchSettingFilter(f, {
+            LanguageManager::GetText("SHOW_ZOOM_BUTTONS"),
+            LanguageManager::GetText("BIGMAP_SHOW_CURSOR_COORDS"),
+            LanguageManager::GetText("BIGMAP_RENDER_PLAYER_ARROW"),
+            LanguageManager::GetText("BIGMAP_DISPLAY_ZOOM_LEVEL"),
+            LanguageManager::GetText("BIGMAP_DISPLAY_DISTANCES"),
+            LanguageManager::GetText("BIGMAP_DISTANCE_PRECISION"),
+            LanguageManager::GetText("BIGMAP_SHOW_HOVERED_BIOME"),
+            LanguageManager::GetText("BIGMAP_UNLIMITED_ZOOM_IN"),
+            LanguageManager::GetText("BIGMAP_UNLIMITED_ZOOM_OUT"),
+            LanguageManager::GetText("BIGMAP_DISPLAY_CAVE_TOP_Y"),
+            LanguageManager::GetText("BIGMAP_SHOW_SERVER_CHUNK_RADIUS"),
+            "zoom", "button", "按钮", "cursor", "光标", "top y", "unlimited", "无限制", "biome", "群系", "precision", "精度", "视距"
+        });
+        bool mArrow     = MatchSettingFilter(f, {
+            LanguageManager::GetText("ARROW_COLOR"),
+            LanguageManager::GetText("PLAYER_ARROW_SCALE"),
+            LanguageManager::GetText("PLAYER_ARROW_OPACITY"),
+            LanguageManager::GetText("MAIN_ENTITY_AS"),
+            LanguageManager::GetText("MAIN_ENTITY_AS_ARROW"),
+            LanguageManager::GetText("MAIN_ENTITY_AS_CROSSHAIR"),
+            LanguageManager::GetText("MAIN_ENTITY_AS_DOT"),
+            "arrow", "crosshair", "dot", "箭头", "颜色", "准星", "圆点", "透明度"
+        });
 
         if (mHideUI || mFollow || mCloseTp || mHover || mEnt || mMarkers || mDisabled || mPreferOw || mWpScale || mMinZoom || mGrid || mFootsteps || mZoomBtns || mArrow) {
             DrawGroupHeader(LanguageManager::GetText("BIGMAP_DISPLAY_SETTINGS"), curScale);
@@ -645,6 +685,47 @@ namespace UnifiedSettingsUI {
                     &MapRenderState::showZoomButtons, 0, nullptr, curScale)) {
                     LanguageManager::SaveConfig();
                 }
+                if (DrawSettingRow("bm_cursor_coords", LanguageManager::GetText("BIGMAP_SHOW_CURSOR_COORDS"), LanguageManager::GetText("BIGMAP_SHOW_CURSOR_COORDS"),
+                    &MapRenderState::bigMapShowCursorCoords, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("bm_render_arrow", LanguageManager::GetText("BIGMAP_RENDER_PLAYER_ARROW"), LanguageManager::GetText("BIGMAP_RENDER_PLAYER_ARROW"),
+                    &MapRenderState::bigMapRenderPlayerArrow, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("bm_display_zoom", LanguageManager::GetText("BIGMAP_DISPLAY_ZOOM_LEVEL"), LanguageManager::GetText("BIGMAP_DISPLAY_ZOOM_LEVEL"),
+                    &MapRenderState::bigMapDisplayZoomLevel, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("bm_display_dist", LanguageManager::GetText("BIGMAP_DISPLAY_DISTANCES"), LanguageManager::GetText("BIGMAP_DISPLAY_DISTANCES"),
+                    &MapRenderState::bigMapDisplayDistances, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (MapRenderState::bigMapDisplayDistances) {
+                    if (CompactSliderInt("bm_dist_prec", LanguageManager::GetText("BIGMAP_DISTANCE_PRECISION"), &MapRenderState::bigMapDistancePrecision, 0, 2, 1, "%d", LanguageManager::GetText("BIGMAP_DISTANCE_PRECISION"), curScale)) {
+                        LanguageManager::SaveConfig();
+                    }
+                }
+                if (DrawSettingRow("bm_hover_biome", LanguageManager::GetText("BIGMAP_SHOW_HOVERED_BIOME"), LanguageManager::GetText("BIGMAP_SHOW_HOVERED_BIOME"),
+                    &MapRenderState::bigMapShowHoveredBiome, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("bm_unlimited_zoom_in", LanguageManager::GetText("BIGMAP_UNLIMITED_ZOOM_IN"), LanguageManager::GetText("BIGMAP_UNLIMITED_ZOOM_IN"),
+                    &MapRenderState::bigMapUnlimitedZoomIn, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("bm_unlimited_zoom_out", LanguageManager::GetText("BIGMAP_UNLIMITED_ZOOM_OUT"), LanguageManager::GetText("BIGMAP_UNLIMITED_ZOOM_OUT"),
+                    &MapRenderState::bigMapUnlimitedZoomOut, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("bm_server_radius", LanguageManager::GetText("BIGMAP_SHOW_SERVER_CHUNK_RADIUS"), LanguageManager::GetText("BIGMAP_SHOW_SERVER_CHUNK_RADIUS"),
+                    &SpecialGridManager::showViewDistance, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("bm_cave_top_y", LanguageManager::GetText("BIGMAP_DISPLAY_CAVE_TOP_Y"), LanguageManager::GetText("BIGMAP_DISPLAY_CAVE_TOP_Y"),
+                    &MapRenderState::bigMapDisplayCaveTopY, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
             }
             if (mArrow) {
                 matchCount++;
@@ -687,10 +768,22 @@ namespace UnifiedSettingsUI {
         }
 
         // --- 地形与光影 ---
-        bool mSlopes   = MatchSettingFilter(f, { LanguageManager::GetText("TERRAIN_SLOPES"), "slope", "3d", "坡度", "浮雕" });
+        bool mSlopes   = MatchSettingFilter(f, {
+            LanguageManager::GetText("TERRAIN_SLOPES"),
+            LanguageManager::GetText("TERRAIN_SLOPES_DEFAULT_2D"),
+            LanguageManager::GetText("TERRAIN_SLOPES_DEFAULT_3D"),
+            LanguageManager::GetText("TERRAIN_SLOPES_LEGACY"),
+            "slope", "3d", "2d", "legacy", "坡度", "浮雕"
+        });
         bool mDepth    = MatchSettingFilter(f, { LanguageManager::GetText("TERRAIN_DEPTH"), "depth", "深度" });
         bool mShort    = MatchSettingFilter(f, { LanguageManager::GetText("ADJUST_HEIGHT_SHORT_BLOCKS"), "short", "矮方块" });
-        bool mBlockCol = MatchSettingFilter(f, { LanguageManager::GetText("BLOCK_COLORS"), LanguageManager::GetText("BIOME_COLORS_IN_VANILLA"), "block", "color", "方块颜色" });
+        bool mBlockCol = MatchSettingFilter(f, {
+            LanguageManager::GetText("BLOCK_COLORS"),
+            LanguageManager::GetText("BIOME_COLORS_IN_VANILLA"),
+            LanguageManager::GetText("BLOCK_COLORS_ACCURATE"),
+            LanguageManager::GetText("BLOCK_COLORS_VANILLA"),
+            "block", "color", "biome", "vanilla", "accurate", "方块颜色", "原版"
+        });
         bool mLight    = MatchSettingFilter(f, { LanguageManager::GetText("MAP_LIGHTING"), "lighting", "光照" });
         bool mGlass    = MatchSettingFilter(f, { LanguageManager::GetText("DISPLAY_STAINED_GLASS"), "glass", "玻璃" });
         bool mFlowers  = MatchSettingFilter(f, { LanguageManager::GetText("LOAD_FLOWERS"), "flower", "花" });
@@ -839,8 +932,25 @@ namespace UnifiedSettingsUI {
         bool mLoadC   = MatchSettingFilter(f, { LanguageManager::GetText("LOAD_NEW_CHUNKS"), LanguageManager::GetText("LOAD_NEW_CHUNKS_DESC"), "load", "chunk" });
         bool mUpdC    = MatchSettingFilter(f, { LanguageManager::GetText("UPDATE_CHUNKS"), LanguageManager::GetText("UPDATE_CHUNKS_DESC"), "update", "chunk" });
         bool mHmap    = MatchSettingFilter(f, { LanguageManager::GetText("IGNORE_HEIGHTMAPS"), LanguageManager::GetText("IGNORE_HEIGHTMAPS_DESC"), "heightmap" });
-        bool mPyramid = MatchSettingFilter(f, { LanguageManager::GetText("MULTI_LEVEL_PYRAMID"), LanguageManager::GetText("MULTI_LEVEL_PYRAMID_DESC"), "pyramid" });
-        bool mCacheOp = MatchSettingFilter(f, { LanguageManager::GetText("MAP_WRITING_DISTANCE"), LanguageManager::GetText("MAX_LOADED_REGIONS"), LanguageManager::GetText("RELOAD_ALL_REGIONS"), LanguageManager::GetText("SYNC_WORLD_SAVE_REGIONS"), "cache", "reload", "convert", "sync", "save" });
+        bool mPyramid = MatchSettingFilter(f, {
+            LanguageManager::GetText("MULTI_LEVEL_PYRAMID"),
+            LanguageManager::GetText("MULTI_LEVEL_PYRAMID_DESC"),
+            LanguageManager::GetText("FORCE_FAST_MAP_WRITING"),
+            LanguageManager::GetText("SKIP_WORLD_RENDER"),
+            "pyramid", "fast", "writing", "skip", "world", "render", "快速写入", "跳过世界渲染"
+        });
+        bool mCacheOp = MatchSettingFilter(f, {
+            LanguageManager::GetText("MAP_WRITING_DISTANCE"),
+            LanguageManager::GetText("MAP_WRITING_DISTANCE_DESC"),
+            LanguageManager::GetText("MAX_LOADED_REGIONS"),
+            LanguageManager::GetText("MAX_LOADED_REGIONS_DESC"),
+            LanguageManager::GetText("RELOAD_ALL_REGIONS"),
+            LanguageManager::GetText("RELOAD_VIEWED_REGIONS"),
+            LanguageManager::GetText("CONVERT_ALL_REGIONS"),
+            LanguageManager::GetText("SYNC_WORLD_SAVE_REGIONS"),
+            LanguageManager::GetText("CACHE_MEMORY_STATUS"),
+            "cache", "reload", "convert", "sync", "save", "region", "缓存", "重载", "存档"
+        });
 
         if (mLoadC || mUpdC || mHmap || mPyramid || mCacheOp) {
             DrawGroupHeader(LanguageManager::GetText("MAP_DATA_CACHE_SETTINGS"), curScale);
@@ -873,6 +983,14 @@ namespace UnifiedSettingsUI {
                 if (DrawSettingRow("dc_pyramid", LanguageManager::GetText("MULTI_LEVEL_PYRAMID"), LanguageManager::GetText("MULTI_LEVEL_PYRAMID_DESC"),
                     &MapRenderState::g_multiLevelPyramid, 0, nullptr, curScale)) {
                     MapRenderState::clearGPUCache.store(true);
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("dc_fast_write", LanguageManager::GetText("FORCE_FAST_MAP_WRITING"), LanguageManager::GetText("FORCE_FAST_MAP_WRITING_DESC"),
+                    &MapRenderState::forceFastMapWriting, 0, nullptr, curScale)) {
+                    LanguageManager::SaveConfig();
+                }
+                if (DrawSettingRow("dc_skip_world", LanguageManager::GetText("SKIP_WORLD_RENDER"), LanguageManager::GetText("SKIP_WORLD_RENDER_DESC"),
+                    &MapRenderState::skipWorldRender, 0, nullptr, curScale)) {
                     LanguageManager::SaveConfig();
                 }
             }
@@ -960,7 +1078,23 @@ namespace UnifiedSettingsUI {
         }
 
         // --- 3D 航点 ---
-        bool m3d = MatchSettingFilter(f, { LanguageManager::GetText("GUI_3D_WAYPOINTS"), LanguageManager::GetText("GUI_3D_WAYPOINTS_DESC"), "3d", "beacon", "航点", "信标" });
+        bool m3d = MatchSettingFilter(f, {
+            LanguageManager::GetText("GUI_3D_WAYPOINTS"),
+            LanguageManager::GetText("GUI_3D_WAYPOINTS_DESC"),
+            LanguageManager::GetText("GUI_3D_NATIVE_BEACONS"),
+            LanguageManager::GetText("GUI_3D_LABELS"),
+            LanguageManager::GetText("GUI_3D_DISTANCE"),
+            LanguageManager::GetText("GUI_3D_EDGE_CLAMP"),
+            LanguageManager::GetText("GUI_3D_DEATHPOINTS"),
+            LanguageManager::GetText("GUI_3D_MIN_DIST"),
+            LanguageManager::GetText("GUI_3D_MAX_DIST"),
+            LanguageManager::GetText("GUI_3D_SCALE"),
+            LanguageManager::GetText("WP_DISTANCE_KM_THRESHOLD"),
+            LanguageManager::GetText("WP_DISTANCE_PRECISION"),
+            LanguageManager::GetText("WP_OPACITY_ON_MAP"),
+            LanguageManager::GetText("WP_CREATE_AT_BOTTOM"),
+            "3d", "beacon", "航点", "信标", "km", "opacity", "透明度", "距离", "精度"
+        });
         if (m3d) {
             DrawGroupHeader(LanguageManager::GetText("GUI_3D_SETTINGS"), curScale);
             matchCount++;
@@ -1020,10 +1154,42 @@ namespace UnifiedSettingsUI {
         bool mDouble = MatchSettingFilter(f, { LanguageManager::GetText("MINIMAP_DOUBLE_MIN_ZOOM"), LanguageManager::GetText("MINIMAP_DOUBLE_MIN_ZOOM_DESC"), "zoom", "double", "变焦" });
         bool mTrans  = MatchSettingFilter(f, { LanguageManager::GetText("TRANSPARENT_MINIMAP_BG"), LanguageManager::GetText("TRANSPARENT_MINIMAP_BG_DESC"), "transparent", "透明" });
         bool mSlime  = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_SLIME_CHUNKS"), LanguageManager::GetText("SHOW_SLIME_CHUNKS_DESC"), "slime", "史莱姆" });
-        bool mLightOv = MatchSettingFilter(f, { LanguageManager::GetText("LIGHT_OVERLAY"), LanguageManager::GetText("LIGHT_OVERLAY_DESC"), "light", "overlay", "光照", "防刷怪", "刷怪" });
-        bool mWp     = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_WAYPOINTS_MINIMAP"), "waypoint", "路径点" });
+        bool mLightOv = MatchSettingFilter(f, {
+            LanguageManager::GetText("LIGHT_OVERLAY"),
+            LanguageManager::GetText("LIGHT_OVERLAY_DESC"),
+            LanguageManager::GetText("LIGHT_OVERLAY_TYPE"),
+            LanguageManager::GetText("LIGHT_OVERLAY_MIN_LIGHT"),
+            LanguageManager::GetText("LIGHT_OVERLAY_MAX_LIGHT"),
+            LanguageManager::GetText("LIGHT_OVERLAY_COLOR"),
+            "light", "overlay", "光照", "防刷怪", "刷怪", "block light", "sky light"
+        });
+        bool mWp     = MatchSettingFilter(f, {
+            LanguageManager::GetText("SHOW_WAYPOINTS_MINIMAP"),
+            LanguageManager::GetText("PREFER_OVERWORLD_WAYPOINTS"),
+            LanguageManager::GetText("DECLUTTER_WAYPOINTS"),
+            LanguageManager::GetText("RENDER_WAYPOINT_BG"),
+            LanguageManager::GetText("SHOW_WAYPOINT_DISTANCE"),
+            "waypoint", "路径点", "主世界", "下界"
+        });
         bool mDraw   = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_DRAWINGS_MINIMAP"), LanguageManager::GetText("SHOW_DRAWINGS_MINIMAP_DESC"), "drawing", "涂鸦" });
-        bool mRadar  = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_RADAR"), "radar", "雷达" });
+        bool mRadar  = MatchSettingFilter(f, {
+            LanguageManager::GetText("SHOW_RADAR"),
+            LanguageManager::GetText("ALWAYS_SHOW_NAMETAGS"),
+            LanguageManager::GetText("ENTITY_DEPTH"),
+            LanguageManager::GetText("ENTITY_HEIGHT_LIMIT"),
+            LanguageManager::GetText("ENTITY_ICON_NAME_FALLBACK"),
+            LanguageManager::GetText("RADAR_DEPTH_START"),
+            LanguageManager::GetText("RADAR_HEIGHT_INDICATORS"),
+            LanguageManager::GetText("RADAR_HIGHLIGHT_TAMED"),
+            LanguageManager::GetText("RADAR_ITEM_FRAMES"),
+            LanguageManager::GetText("RADAR_OVER_FRAME"),
+            LanguageManager::GetText("REVERSE_ENTITY_RADAR"),
+            LanguageManager::GetText("UNTAMED_COLOR"),
+            LanguageManager::GetText("RADAR_CUSTOM_CATS"),
+            LanguageManager::GetText("RADAR_FILTER_INCLUDE"),
+            LanguageManager::GetText("RADAR_FILTER_EXCLUDE"),
+            "radar", "雷达", "nametag", "tamed", "untamed", "item frame", "展示框", "驯服", "分类"
+        });
         bool mComp   = MatchSettingFilter(f, { LanguageManager::GetText("SHOW_COMPASS"), LanguageManager::GetText("COMPASS_SCALE"), "compass", "指南针" });
 
         if (mShow || mSquare || mRot || mDouble || mTrans || mSlime || mLightOv || mWp || mDraw || mRadar || mComp) {
@@ -1250,7 +1416,20 @@ namespace UnifiedSettingsUI {
         }
 
         // --- 边框与罗盘 ---
-        bool mFrame = MatchSettingFilter(f, { LanguageManager::GetText("FRAME_AND_COMPASS_SETTINGS"), LanguageManager::GetText("MINIMAP_FRAME_STYLE"), LanguageManager::GetText("KEEP_ENLARGED_ROTATION"), "frame", "border", "边框", "罗盘" });
+        bool mFrame = MatchSettingFilter(f, {
+            LanguageManager::GetText("FRAME_AND_COMPASS_SETTINGS"),
+            LanguageManager::GetText("MINIMAP_FRAME_STYLE"),
+            LanguageManager::GetText("MINIMAP_FRAME_COLOR"),
+            LanguageManager::GetText("MINIMAP_OPACITY"),
+            LanguageManager::GetText("MINIMAP_OPACITY_DESC"),
+            LanguageManager::GetText("COMPASS_LOCATION"),
+            LanguageManager::GetText("COMPASS_OVER_WAYPOINTS"),
+            LanguageManager::GetText("COMPASS_SHADOW_COLOR"),
+            LanguageManager::GetText("NORTH_COMPASS_COLOR_MODE"),
+            LanguageManager::GetText("NORTH_COMPASS_CUSTOM_COLOR"),
+            LanguageManager::GetText("KEEP_ENLARGED_ROTATION"),
+            "frame", "border", "opacity", "compass", "north", "shadow", "边框", "罗盘", "透明度", "指北", "阴影"
+        });
         if (mFrame) {
             DrawGroupHeader(LanguageManager::GetText("FRAME_AND_COMPASS_SETTINGS"), curScale);
             matchCount++;
@@ -1320,7 +1499,12 @@ namespace UnifiedSettingsUI {
         }
 
         // --- HUD 实时信息栏 ---
-        bool mHud = MatchSettingFilter(f, { LanguageManager::GetText("MINIMAP_INFO_SETTINGS"), "hud", "info", "coord", "biome", "weather", "time", "light", "chunk", "信息", "坐标", "天气" });
+        bool mHud = MatchSettingFilter(f, {
+            LanguageManager::GetText("MINIMAP_INFO_SETTINGS"),
+            LanguageManager::GetText("INFO_SHOW_BG"),
+            LanguageManager::GetText("TIME_FORMAT_24H"),
+            "hud", "info", "coord", "biome", "weather", "time", "24h", "light", "chunk", "信息", "坐标", "天气", "时间", "24小时"
+        });
         if (mHud) {
             DrawGroupHeader(LanguageManager::GetText("MINIMAP_INFO_SETTINGS"), curScale);
             matchCount++;
@@ -1369,7 +1553,13 @@ namespace UnifiedSettingsUI {
         }
 
         // --- 探索与 HUD 避让 ---
-        bool mExp = MatchSettingFilter(f, { LanguageManager::GetText("EXPLORATION_SETTINGS"), LanguageManager::GetText("PUSHBOX_SETTINGS"), "death", "enlarge", "pushbox", "boss", "potion", "避让", "探索" });
+        bool mExp = MatchSettingFilter(f, {
+            LanguageManager::GetText("EXPLORATION_SETTINGS"),
+            LanguageManager::GetText("PUSHBOX_SETTINGS"),
+            LanguageManager::GetText("PUSHBOX_BOSS_HEALTH"),
+            LanguageManager::GetText("PUSHBOX_POTION_EFFECTS"),
+            "death", "enlarge", "pushbox", "boss", "potion", "避让", "探索", "药水", "血条"
+        });
         if (mExp) {
             DrawGroupHeader(LanguageManager::GetText("EXPLORATION_SETTINGS"), curScale);
             matchCount++;
@@ -1407,7 +1597,19 @@ namespace UnifiedSettingsUI {
     inline void RenderCaveSection(int& matchCount, float curScale) {
         const char* f = s_searchBuf;
         bool hasS = HasSearch();
-        bool mCave = MatchSettingFilter(f, { LanguageManager::GetText("CAVE_SETTINGS"), LanguageManager::GetText("CAVE_MODE_TYPE"), "cave", "roof", "depth", "洞穴", "天花板" });
+        bool mCave = MatchSettingFilter(f, {
+            LanguageManager::GetText("CAVE_SETTINGS"),
+            LanguageManager::GetText("CAVE_MODE_TYPE"),
+            LanguageManager::GetText("CAVE_ALLOWED_DIMS"),
+            LanguageManager::GetText("CAVE_AUTO_ROOF_SIZE"),
+            LanguageManager::GetText("CAVE_DEFAULT_TYPE"),
+            LanguageManager::GetText("CAVE_DEPTH"),
+            LanguageManager::GetText("CAVE_TOGGLE_TIMER"),
+            LanguageManager::GetText("CAVE_TOP_Y"),
+            LanguageManager::GetText("CAVE_TOP_Y_MODE"),
+            LanguageManager::GetText("CAVE_ZOOM"),
+            "cave", "roof", "depth", "top y", "timer", "zoom", "洞穴", "天花板", "深度", "缩放"
+        });
         if (!mCave) return;
 
         DrawGroupHeader(LanguageManager::GetText("CAVE_SETTINGS"), curScale);
@@ -1507,7 +1709,29 @@ namespace UnifiedSettingsUI {
     inline void RenderAnarchySection(int& matchCount, float curScale) {
         const char* f = s_searchBuf;
         bool hasS = HasSearch();
-        bool mAn = MatchSettingFilter(f, { LanguageManager::GetText("ANARCHY_SETTINGS_TITLE"), "anarchy", "chunk", "newchunks", "oldchunks", "portal", "highway", "lava", "obsidian", "无规则", "新区块", "老区块", "传送门", "高速", "公路", "岩浆", "黑曜石" });
+        bool mAn = MatchSettingFilter(f, {
+            LanguageManager::GetText("ANARCHY_SETTINGS_TITLE"),
+            LanguageManager::GetText("ANARCHY_LIQUID_NEW_CHUNKS_Y0"),
+            LanguageManager::GetText("ANARCHY_LIQUID_NEW_CHUNKS_INV"),
+            LanguageManager::GetText("ANARCHY_PALETTE_NEW_CHUNKS_INV"),
+            LanguageManager::GetText("ANARCHY_OLD_CHUNKS_MODE"),
+            LanguageManager::GetText("ANARCHY_OLD_CHUNKS_BLENDED_ENABLE"),
+            LanguageManager::GetText("ANARCHY_OLD_BIOMES_SEED"),
+            LanguageManager::GetText("ANARCHY_PORTAL_SKIP_RADIUS"),
+            LanguageManager::GetText("ANARCHY_HIGHWAYS_MODE"),
+            LanguageManager::GetText("ANARCHY_HIGHWAYS_MAIN_AXES"),
+            LanguageManager::GetText("ANARCHY_HIGHWAYS_DIAG_AXES"),
+            LanguageManager::GetText("ANARCHY_HIGHWAYS_RING_ROADS"),
+            LanguageManager::GetText("ANARCHY_HIGHWAYS_DIAMOND_ROADS"),
+            LanguageManager::GetText("ANARCHY_HIGHWAYS_GRID_ROADS"),
+            LanguageManager::GetText("ANARCHY_LAVA_COLUMNS_MIN_HEIGHT"),
+            LanguageManager::GetText("ANARCHY_OBSIDIAN_ROOF_Y"),
+            LanguageManager::GetText("ANARCHY_RESCAN_NOW"),
+            LanguageManager::GetText("ANARCHY_SAVE_NOW"),
+            LanguageManager::GetText("ANARCHY_CLEAR_ALL"),
+            LanguageManager::GetText("ANARCHY_CLEAR_CURRENT_DIM"),
+            "anarchy", "chunk", "newchunks", "oldchunks", "portal", "highway", "lava", "obsidian", "seed", "无规则", "新区块", "老区块", "传送门", "高速", "公路", "岩浆", "黑曜石"
+        });
         if (!mAn) return;
 
         DrawGroupHeader(LanguageManager::GetText("ANARCHY_SETTINGS_TITLE"), curScale);
@@ -1723,7 +1947,16 @@ namespace UnifiedSettingsUI {
         const char* f = s_searchBuf;
         bool mScale = MatchSettingFilter(f, { LanguageManager::GetText("GLOBAL_UI_SCALE"), "scale", "ui", "缩放" });
         bool mLang  = MatchSettingFilter(f, { LanguageManager::GetText("LANG_SELECT"), "language", "lang", "语言" });
-        bool mTpCmd = MatchSettingFilter(f, { LanguageManager::GetText("TELEPORT_COMMAND_TEMPLATE"), "teleport", "command", "tp", "传送", "命令" });
+        bool mTpCmd = MatchSettingFilter(f, {
+            LanguageManager::GetText("TELEPORT_COMMAND_TEMPLATE"),
+            LanguageManager::GetText("ALLOW_MAP_TELEPORT"),
+            LanguageManager::GetText("IGNORE_MAP_LOCKS"),
+            LanguageManager::GetText("TELEPORT_DIM_CMD_TEMPLATE"),
+            LanguageManager::GetText("TELEPORT_PLAYER_CMD_TEMPLATE"),
+            LanguageManager::GetText("PARTIAL_Y_TELEPORT"),
+            LanguageManager::GetText("PARTIAL_Y_OFFSET"),
+            "teleport", "command", "tp", "lock", "传送", "命令", "锁", "偏移"
+        });
         bool mFont  = MatchSettingFilter(f, { SafeLang("UI_FONT_SELECT", "UI Font"), SafeLang("UI_FONT_DESC", "Select UI font"), "font", "pixel", "minecraft", "字体", "像素" });
         bool mForceUnicode = MatchSettingFilter(f, { SafeLang("UI_FORCE_UNICODE", "Force Unicode Font"), SafeLang("UI_FORCE_UNICODE_DESC", "Force English and ASCII characters to use GNU Unifont."), "unicode", "unifont", "mojang", "强制", "英文" });
         bool mClickSound = MatchSettingFilter(f, { SafeLang("UI_CLICK_SOUND", "UI Click Sound"), SafeLang("UI_CLICK_SOUND_DESC", "Play vanilla click sound when interacting with UI controls"), "sound", "click", "audio", "音效", "点击", "嗒" });
@@ -1733,6 +1966,12 @@ namespace UnifiedSettingsUI {
 
             if (mTpCmd) {
                 matchCount++;
+                if (CompactCheckbox(LanguageManager::GetText("ALLOW_MAP_TELEPORT"), &MapRenderState::allowMapTeleport, LanguageManager::GetText("ALLOW_MAP_TELEPORT_DESC"))) {
+                    LanguageManager::SaveConfig();
+                }
+                if (CompactCheckbox(LanguageManager::GetText("IGNORE_MAP_LOCKS"), &MapRenderState::ignoreMapLocks, LanguageManager::GetText("IGNORE_MAP_LOCKS_DESC"))) {
+                    LanguageManager::SaveConfig();
+                }
                 ImGui::SetNextItemWidth(260.0f * curScale);
                 if (InputTextWithIME("##TpCmdTemplate", MapRenderState::teleportDefaultCommand, sizeof(MapRenderState::teleportDefaultCommand), "/tp @s {x} {y} {z}")) {
                     LanguageManager::SaveConfig();
@@ -1741,6 +1980,24 @@ namespace UnifiedSettingsUI {
                 ImGui::Text("%s", LanguageManager::GetText("TELEPORT_COMMAND_TEMPLATE"));
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", LanguageManager::GetText("TELEPORT_COMMAND_TEMPLATE_DESC"));
+                }
+                ImGui::SetNextItemWidth(260.0f * curScale);
+                if (InputTextWithIME("##TpDimCmdTemplate", MapRenderState::teleportDefaultCommandDimension, sizeof(MapRenderState::teleportDefaultCommandDimension), "/execute in {d} run tp @s {x} {y} {z}")) {
+                    LanguageManager::SaveConfig();
+                }
+                ImGui::SameLine();
+                ImGui::Text("%s", LanguageManager::GetText("TELEPORT_DIM_CMD_TEMPLATE"));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", LanguageManager::GetText("TELEPORT_DIM_CMD_TEMPLATE_DESC"));
+                }
+                ImGui::SetNextItemWidth(260.0f * curScale);
+                if (InputTextWithIME("##TpPlayerCmdTemplate", MapRenderState::teleportDefaultCommandPlayer, sizeof(MapRenderState::teleportDefaultCommandPlayer), "/tp @s {name}")) {
+                    LanguageManager::SaveConfig();
+                }
+                ImGui::SameLine();
+                ImGui::Text("%s", LanguageManager::GetText("TELEPORT_PLAYER_CMD_TEMPLATE"));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", LanguageManager::GetText("TELEPORT_PLAYER_CMD_TEMPLATE_DESC"));
                 }
                 if (CompactCheckbox(LanguageManager::GetText("PARTIAL_Y_TELEPORT"), &MapRenderState::partialYTeleportation, LanguageManager::GetText("PARTIAL_Y_TELEPORT_DESC"))) {
                     LanguageManager::SaveConfig();
@@ -1928,6 +2185,9 @@ namespace UnifiedSettingsUI {
             { "hk_export",     "HOTKEY_SELECT_EXPORT_AREA",      &MapRenderState::g_hotkeys.selectExportArea,        defaults.selectExportArea,        true  },
             { "hk_slime",      "HOTKEY_TOGGLE_SLIME_CHUNKS",     &MapRenderState::g_hotkeys.toggleSlimeChunks,       defaults.toggleSlimeChunks,       true  },
             { "hk_light_ov",   "HOTKEY_TOGGLE_LIGHT_OVERLAY",    &MapRenderState::g_hotkeys.toggleLightOverlay,      defaults.toggleLightOverlay,      true  },
+            { "hk_bm_zin",     "HOTKEY_BIGMAP_ZOOM_IN",          &MapRenderState::g_hotkeys.bigMapZoomIn,            defaults.bigMapZoomIn,            true  },
+            { "hk_bm_zout",    "HOTKEY_BIGMAP_ZOOM_OUT",         &MapRenderState::g_hotkeys.bigMapZoomOut,           defaults.bigMapZoomOut,           true  },
+            { "hk_bm_dim",     "HOTKEY_TOGGLE_BIGMAP_DIM",       &MapRenderState::g_hotkeys.toggleBigMapDimension,   defaults.toggleBigMapDimension,   true  },
             { "hk_wpset",      "HOTKEY_SWITCH_WAYPOINT_SET",     &MapRenderState::g_hotkeys.switchWaypointSet,       defaults.switchWaypointSet,       true  },
             { "hk_hw",         "HOTKEY_TOGGLE_HIGHWAYS",         &MapRenderState::g_hotkeys.toggleHighways,          defaults.toggleHighways,          true  },
             { "hk_anarchy",    "HOTKEY_TOGGLE_ANARCHY_SETTINGS", &MapRenderState::g_hotkeys.toggleAnarchySettings,   defaults.toggleAnarchySettings,   true  },

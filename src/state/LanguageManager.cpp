@@ -1448,14 +1448,36 @@ namespace LanguageManager {
                 MapRenderState::bigMapShowMarkers = j.value("bigMapShowMarkers", true);
                 MapRenderState::showChunkGrid = j.value("showChunkGrid", false);
                 MapRenderState::bigMapShowHoverBox = j.value("bigMapShowHoverBox", true);
+                MapRenderState::bigMapShowCursorCoords = j.value("bigMapShowCursorCoords", true);
+                MapRenderState::bigMapRenderPlayerArrow = j.value("bigMapRenderPlayerArrow", true);
+                MapRenderState::bigMapDisplayZoomLevel = j.value("bigMapDisplayZoomLevel", true);
+                MapRenderState::bigMapDisplayDistances = j.value("bigMapDisplayDistances", false);
+                MapRenderState::bigMapDistancePrecision = std::clamp(j.value("bigMapDistancePrecision", 1), 0, 2);
+                MapRenderState::bigMapShowHoveredBiome = j.value("bigMapShowHoveredBiome", true);
+                bool legacyUnlim = j.value("bigMapUnlimitedZoom", false);
+                MapRenderState::bigMapUnlimitedZoomIn = j.value("bigMapUnlimitedZoomIn", legacyUnlim);
+                MapRenderState::bigMapUnlimitedZoomOut = j.value("bigMapUnlimitedZoomOut", legacyUnlim);
+                MapRenderState::bigMapDisplayCaveTopY = j.value("bigMapDisplayCaveTopY", true);
                 MapRenderState::bigMapWaypointDrawerOpen = j.value("bigMapWaypointDrawerOpen", false);
                 MapRenderState::bigMapCloseDrawerAfterHop = j.value("bigMapCloseDrawerAfterHop", false);
                 MapRenderState::bigMapFollowPlayer = j.value("bigMapFollowPlayer", true);
                 MapRenderState::closeBigMapAfterTeleport = j.value("closeBigMapAfterTeleport", true);
+                MapRenderState::allowMapTeleport = j.value("allowMapTeleport", true);
+                MapRenderState::ignoreMapLocks = j.value("ignoreMapLocks", false);
                 {
                     std::string tpCmd = j.value("teleportDefaultCommand", "/tp @s {x} {y} {z}");
                     if (tpCmd.empty()) tpCmd = "/tp @s {x} {y} {z}";
                     strncpy_s(MapRenderState::teleportDefaultCommand, tpCmd.c_str(), sizeof(MapRenderState::teleportDefaultCommand) - 1);
+                }
+                {
+                    std::string tpDimCmd = j.value("teleportDefaultCommandDimension", "/execute in {d} run tp @s {x} {y} {z}");
+                    if (tpDimCmd.empty()) tpDimCmd = "/execute in {d} run tp @s {x} {y} {z}";
+                    strncpy_s(MapRenderState::teleportDefaultCommandDimension, tpDimCmd.c_str(), sizeof(MapRenderState::teleportDefaultCommandDimension) - 1);
+                }
+                {
+                    std::string tpPlayerCmd = j.value("teleportDefaultCommandPlayer", "/tp @s {name}");
+                    if (tpPlayerCmd.empty()) tpPlayerCmd = "/tp @s {name}";
+                    strncpy_s(MapRenderState::teleportDefaultCommandPlayer, tpPlayerCmd.c_str(), sizeof(MapRenderState::teleportDefaultCommandPlayer) - 1);
                 }
                 MapRenderState::partialYTeleportation = j.value("partialYTeleportation", false);
                 MapRenderState::partialYOffset = std::clamp(j.value("partialYOffset", 0.0f), -10.0f, 10.0f);
@@ -1496,6 +1518,7 @@ namespace LanguageManager {
                 MapRenderState::exportForceFullMap = j.value("exportForceFullMap", false);
                 MapRenderState::exportMultipleImages = j.value("exportMultipleImages", false);
                 MapRenderState::exportOpenFolder = j.value("exportOpenFolder", true);
+                MapRenderState::exportIncludeHighlights = j.value("exportIncludeHighlights", false);
                 MapRenderState::exportScaleDownSquare = std::clamp(j.value("exportScaleDownSquare", 20), 0, 90);
                 MapRenderState::exportNighttime = j.value("exportNighttime", false);
                 MapRenderState::terrainSlopes = j.value("terrainSlopes", 2);
@@ -1519,6 +1542,8 @@ namespace LanguageManager {
                 MapRenderState::g_mapWritingDistance = std::clamp(j.value("mapWritingDistance", 0), 0, 32);
                 MapRenderState::g_ignoreHeightmaps = j.value("ignoreHeightmaps", false);
                 MapRenderState::g_multiLevelPyramid = j.value("multiLevelPyramid", true);
+                MapRenderState::forceFastMapWriting = j.value("forceFastMapWriting", false);
+                MapRenderState::skipWorldRender = j.value("skipWorldRender", false);
                 MapRenderState::g_maxLoadedRegions = std::clamp(j.value("maxLoadedRegions", 512), 64, 4096);
                 MapRenderState::showFootsteps = j.value("showFootsteps", false);
                 MapRenderState::playerArrowColor = j.value("playerArrowColor", 0);
@@ -1608,6 +1633,7 @@ namespace LanguageManager {
                 MapRenderState::caveZoom = std::clamp(j.value("caveZoom", 1.0f), 1.0f, 3.0f);
                 MapRenderState::onlyShowCurrentWaypointSet = j.value("onlyShowCurrentWaypointSet", false);
                 MapRenderState::hideWaypointCoords = j.value("hideWaypointCoords", false);
+                MapRenderState::waypointSearchRegex = j.value("waypointSearchRegex", false);
                 MapRenderState::currentWaypointSet = j.value("currentWaypointSet", "gui.chiyan_default");
                 if (MapRenderState::currentWaypointSet.empty() || MapRenderState::currentWaypointSet.find("_default") != std::string::npos) {
                     MapRenderState::currentWaypointSet = "gui.chiyan_default";
@@ -1764,6 +1790,9 @@ namespace LanguageManager {
                     MapRenderState::g_hotkeys.selectExportArea= loadHk("selectExportArea", def.selectExportArea);
                     MapRenderState::g_hotkeys.toggleSlimeChunks = loadHk("toggleSlimeChunks", def.toggleSlimeChunks);
                     MapRenderState::g_hotkeys.toggleLightOverlay = loadHk("toggleLightOverlay", def.toggleLightOverlay);
+                    MapRenderState::g_hotkeys.bigMapZoomIn = loadHk("bigMapZoomIn", def.bigMapZoomIn);
+                    MapRenderState::g_hotkeys.bigMapZoomOut = loadHk("bigMapZoomOut", def.bigMapZoomOut);
+                    MapRenderState::g_hotkeys.toggleBigMapDimension = loadHk("toggleBigMapDimension", def.toggleBigMapDimension);
                     MapRenderState::g_hotkeys.switchWaypointSet = loadHk("switchWaypointSet", def.switchWaypointSet);
                     MapRenderState::g_hotkeys.toggleHighways    = loadHk("toggleHighways", def.toggleHighways);
                     MapRenderState::g_hotkeys.toggleAnarchySettings = loadHk("toggleAnarchySettings", def.toggleAnarchySettings);
@@ -1859,11 +1888,24 @@ namespace LanguageManager {
         j["bigMapShowMarkers"] = MapRenderState::bigMapShowMarkers;
         j["showChunkGrid"] = MapRenderState::showChunkGrid;
         j["bigMapShowHoverBox"] = MapRenderState::bigMapShowHoverBox;
+        j["bigMapShowCursorCoords"] = MapRenderState::bigMapShowCursorCoords;
+        j["bigMapRenderPlayerArrow"] = MapRenderState::bigMapRenderPlayerArrow;
+        j["bigMapDisplayZoomLevel"] = MapRenderState::bigMapDisplayZoomLevel;
+        j["bigMapDisplayDistances"] = MapRenderState::bigMapDisplayDistances;
+        j["bigMapDistancePrecision"] = MapRenderState::bigMapDistancePrecision;
+        j["bigMapShowHoveredBiome"] = MapRenderState::bigMapShowHoveredBiome;
+        j["bigMapUnlimitedZoomIn"] = MapRenderState::bigMapUnlimitedZoomIn;
+        j["bigMapUnlimitedZoomOut"] = MapRenderState::bigMapUnlimitedZoomOut;
+        j["bigMapDisplayCaveTopY"] = MapRenderState::bigMapDisplayCaveTopY;
         j["bigMapWaypointDrawerOpen"] = MapRenderState::bigMapWaypointDrawerOpen;
         j["bigMapCloseDrawerAfterHop"] = MapRenderState::bigMapCloseDrawerAfterHop;
         j["bigMapFollowPlayer"] = MapRenderState::bigMapFollowPlayer;
         j["closeBigMapAfterTeleport"] = MapRenderState::closeBigMapAfterTeleport;
+        j["allowMapTeleport"] = MapRenderState::allowMapTeleport;
+        j["ignoreMapLocks"] = MapRenderState::ignoreMapLocks;
         j["teleportDefaultCommand"] = std::string(MapRenderState::teleportDefaultCommand);
+        j["teleportDefaultCommandDimension"] = std::string(MapRenderState::teleportDefaultCommandDimension);
+        j["teleportDefaultCommandPlayer"] = std::string(MapRenderState::teleportDefaultCommandPlayer);
         j["partialYTeleportation"] = MapRenderState::partialYTeleportation;
         j["partialYOffset"] = MapRenderState::partialYOffset;
         j["infoShowCoords"] = MapRenderState::infoShowCoords;
@@ -1903,6 +1945,7 @@ namespace LanguageManager {
         j["exportForceFullMap"] = MapRenderState::exportForceFullMap;
         j["exportMultipleImages"] = MapRenderState::exportMultipleImages;
         j["exportOpenFolder"] = MapRenderState::exportOpenFolder;
+        j["exportIncludeHighlights"] = MapRenderState::exportIncludeHighlights;
         j["exportScaleDownSquare"] = MapRenderState::exportScaleDownSquare;
         j["exportNighttime"] = MapRenderState::exportNighttime;
         j["terrainSlopes"] = MapRenderState::terrainSlopes;
@@ -1926,6 +1969,8 @@ namespace LanguageManager {
         j["mapWritingDistance"] = MapRenderState::g_mapWritingDistance;
         j["ignoreHeightmaps"] = MapRenderState::g_ignoreHeightmaps;
         j["multiLevelPyramid"] = MapRenderState::g_multiLevelPyramid;
+        j["forceFastMapWriting"] = MapRenderState::forceFastMapWriting;
+        j["skipWorldRender"] = MapRenderState::skipWorldRender;
         j["maxLoadedRegions"] = MapRenderState::g_maxLoadedRegions;
         j["showFootsteps"] = MapRenderState::showFootsteps;
         j["playerArrowColor"] = MapRenderState::playerArrowColor;
@@ -1999,6 +2044,7 @@ namespace LanguageManager {
         j["caveZoom"] = MapRenderState::caveZoom;
         j["onlyShowCurrentWaypointSet"] = MapRenderState::onlyShowCurrentWaypointSet;
         j["hideWaypointCoords"] = MapRenderState::hideWaypointCoords;
+        j["waypointSearchRegex"] = MapRenderState::waypointSearchRegex;
         j["currentWaypointSet"] = MapRenderState::currentWaypointSet;
 
         // 3D 航点与信标光柱设置
@@ -2124,6 +2170,9 @@ namespace LanguageManager {
         saveHk("selectExportArea", MapRenderState::g_hotkeys.selectExportArea);
         saveHk("toggleSlimeChunks", MapRenderState::g_hotkeys.toggleSlimeChunks);
         saveHk("toggleLightOverlay", MapRenderState::g_hotkeys.toggleLightOverlay);
+        saveHk("bigMapZoomIn", MapRenderState::g_hotkeys.bigMapZoomIn);
+        saveHk("bigMapZoomOut", MapRenderState::g_hotkeys.bigMapZoomOut);
+        saveHk("toggleBigMapDimension", MapRenderState::g_hotkeys.toggleBigMapDimension);
         saveHk("switchWaypointSet", MapRenderState::g_hotkeys.switchWaypointSet);
         saveHk("toggleHighways", MapRenderState::g_hotkeys.toggleHighways);
         saveHk("toggleAnarchySettings", MapRenderState::g_hotkeys.toggleAnarchySettings);

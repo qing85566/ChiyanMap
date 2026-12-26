@@ -33,6 +33,7 @@
 #include <unordered_map>
 #include <vector>
 #include <fstream>
+#include <regex>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -369,6 +370,7 @@ namespace DX11Hook {
     }
 
     inline HWND g_hWnd = nullptr;
+    inline std::atomic<bool> g_bigMapFocusLostReset{false};
     inline WNDPROC oWndProc = nullptr;
     inline bool g_imguiInitialized = false;
 
@@ -1268,6 +1270,58 @@ namespace DX11Hook {
                 );
                 LanguageManager::SaveConfig();
                 break;
+            case HotkeyAction::BigMapZoomIn: // 大地图放大
+                if (MapRenderState::showBigMap) {
+                    float oldZoom = MapRenderState::bigMapZoom;
+                    bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    float zoomFactor = ctrlDown ? 1.40f : 1.20f;
+                    float newZoom = std::min(oldZoom * zoomFactor, MapRenderState::GetBigMapMaxZoom());
+                    if (newZoom != oldZoom) {
+                        float k = newZoom / oldZoom;
+                        MapRenderState::bigMapZoom = newZoom;
+                        MapRenderState::bigMapOffsetX *= k;
+                        MapRenderState::bigMapOffsetZ *= k;
+                    }
+                } else {
+                    return HotkeyDispatchResult::PassThrough;
+                }
+                break;
+            case HotkeyAction::BigMapZoomOut: // 大地图缩小
+                if (MapRenderState::showBigMap) {
+                    float oldZoom = MapRenderState::bigMapZoom;
+                    bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    float zoomFactor = ctrlDown ? 1.40f : 1.20f;
+                    float newZoom = std::max(oldZoom / zoomFactor, MapRenderState::GetBigMapMinZoom());
+                    if (newZoom != oldZoom) {
+                        float k = newZoom / oldZoom;
+                        MapRenderState::bigMapZoom = newZoom;
+                        MapRenderState::bigMapOffsetX *= k;
+                        MapRenderState::bigMapOffsetZ *= k;
+                    }
+                } else {
+                    return HotkeyDispatchResult::PassThrough;
+                }
+                break;
+            case HotkeyAction::ToggleBigMapDimension: // 大地图切换浏览维度 (Shift 反向)
+                if (MapRenderState::showBigMap) {
+                    int curView = MapRenderState::GetEffectiveViewDimensionId();
+                    if (curView < 0 || curView > 2) curView = 0;
+                    bool reverse = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                    int nextView = reverse ? ((curView + 2) % 3) : ((curView + 1) % 3);
+                    if (nextView != curView) {
+                        MapRenderState::SaveDimCamera(curView, g_smoothPX, g_smoothPZ);
+                        MapRenderState::bigMapViewDimensionId = nextView;
+                        MapRenderState::RestoreDimCamera(nextView, curView, g_smoothPX, g_smoothPZ);
+                        MapRenderState::clearGPUCache.store(true);
+                        MapRenderState::hoverBiomeAlpha = 0.0f;
+                        MapRenderState::hoverBiomeTargetAlpha = 0.0f;
+                        MapRenderState::hoverBiomeHasValidResult = false;
+                        MapCacheManager::SwitchViewDimension(nextView);
+                    }
+                } else {
+                    return HotkeyDispatchResult::PassThrough;
+                }
+                break;
             case HotkeyAction::SwitchWaypointSet: // 循环切换路径点集合
                 WaypointManager::CycleNextWaypointSet();
                 LanguageManager::SaveConfig();
@@ -1402,11 +1456,13 @@ namespace DX11Hook {
             if (uMsg == WM_KILLFOCUS) return 0;
         }
 
-        // 焦点与窗口激活状态切换：确保失焦时解除 ClipCursor，并在 UI 激活时保障硬件光标立即可见
+        // 焦点与窗口激活状态切换：确保失焦时解除 ClipCursor，重置拖拽交互状态，并在 UI 激活时保障硬件光标立即可见
         if (uMsg == WM_KILLFOCUS || (uMsg == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE) || (uMsg == WM_ACTIVATEAPP && wParam == FALSE)) {
             SafeClipCursorInternal(NULL);
             g_tabHeld = false;
+            g_bigMapFocusLostReset.store(true, std::memory_order_relaxed);
         } else if (uMsg == WM_SETFOCUS || (uMsg == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE) || (uMsg == WM_ACTIVATEAPP && wParam != FALSE)) {
+            g_bigMapFocusLostReset.store(true, std::memory_order_relaxed);
             if (MapRenderState::IsUIActive() || IsMinecraftNativeScreenOpen()) {
                 SafeClipCursorInternal(NULL);
                 SafeReleaseClientMouse();
@@ -1699,6 +1755,9 @@ namespace DX11Hook {
                     // CenterCamera / ToggleFollowPlayer 在绘制循环里用 ImGui::IsKeyPressed 处理，
                     // 这里不再重复匹配，避免原生键位下与绘制循环双重触发。
                     tryMatch(HotkeyAction::ToggleBigMapUI);
+                    tryMatch(HotkeyAction::BigMapZoomIn);
+                    tryMatch(HotkeyAction::BigMapZoomOut);
+                    tryMatch(HotkeyAction::ToggleBigMapDimension);
                     // 兼容旧版硬编码的 Home / F1 兜底（无修饰键时）
                     if (action == HotkeyAction::Count && currentMods == 0) {
                         if ((int)wParam == VK_HOME) action = HotkeyAction::CenterCamera;
@@ -2287,8 +2346,13 @@ namespace DX11Hook {
     }
 
     inline void DrawWaypointIcon(ImDrawList* draw_list, ImVec2 center, mce::Color color, const std::string& name, bool isEdge = false, float scaleMult = 1.0f, bool isTemp = false, bool isEnabled = true, const std::string& extraSubText = "", bool showLabel = true, int clusterCount = 1) {
-        float size = (isEdge ? 5.5f : 8.0f) * scaleMult; 
-        int alpha = isEnabled ? 255 : 110;
+        float size = (isEdge ? 5.5f : 8.0f) * scaleMult;
+        float wpOpacity = std::clamp(MapRenderState::waypointOpacityOnMap, 0.15f, 1.0f);
+        int alpha = (int)((isEnabled ? 255.0f : 110.0f) * wpOpacity);
+        int bgAlphaMain = (int)((isEnabled ? 155.0f : 75.0f) * wpOpacity);
+        int bgAlphaSub = (int)((isEnabled ? 140.0f : 65.0f) * wpOpacity);
+        int shadowAlphaMain = (int)((isEnabled ? 200.0f : 90.0f) * wpOpacity);
+        int shadowAlphaSub = (int)((isEnabled ? 180.0f : 80.0f) * wpOpacity);
         ImU32 col32 = IM_COL32((int)(color.r * 255.0f), (int)(color.g * 255.0f), (int)(color.b * 255.0f), alpha);
         ImU32 outline = isTemp ? IM_COL32(255, 230, 80, alpha) : IM_COL32(0, 0, 0, alpha); 
         
@@ -2329,13 +2393,13 @@ namespace DX11Hook {
                 float padX = 4.0f;
                 float padY = 1.5f;
                 float rounding = 3.5f;
-                ImU32 bgCol = IM_COL32(12, 14, 18, isEnabled ? 155 : 75);
+                ImU32 bgCol = IM_COL32(12, 14, 18, bgAlphaMain);
                 draw_list->AddRectFilled(
                     ImVec2(textPos.x - padX, textPos.y - padY),
                     ImVec2(textPos.x + textSize.x + padX, textPos.y + textSize.y + padY),
                     bgCol, rounding);
             }
-            draw_list->AddText(font, fontSize, ImVec2(textPos.x + 1, textPos.y + 1), IM_COL32(0, 0, 0, isEnabled ? 200 : 90), name.c_str(), NULL, 0.0f, NULL); 
+            draw_list->AddText(font, fontSize, ImVec2(textPos.x + 1, textPos.y + 1), IM_COL32(0, 0, 0, shadowAlphaMain), name.c_str(), NULL, 0.0f, NULL); 
             draw_list->AddText(font, fontSize, textPos, isTemp ? IM_COL32(100, 230, 255, alpha) : IM_COL32(255, 255, 255, alpha), name.c_str(), NULL, 0.0f, NULL); 
 
             if (!extraSubText.empty()) {
@@ -2346,13 +2410,13 @@ namespace DX11Hook {
                     float padX = 3.5f;
                     float padY = 1.0f;
                     float rounding = 3.0f;
-                    ImU32 bgCol = IM_COL32(12, 14, 18, isEnabled ? 140 : 65);
+                    ImU32 bgCol = IM_COL32(12, 14, 18, bgAlphaSub);
                     draw_list->AddRectFilled(
                         ImVec2(subPos.x - padX, subPos.y - padY),
                         ImVec2(subPos.x + subSize.x + padX, subPos.y + subSize.y + padY),
                         bgCol, rounding);
                 }
-                draw_list->AddText(font, subFontSize, ImVec2(subPos.x + 1, subPos.y + 1), IM_COL32(0, 0, 0, isEnabled ? 180 : 80), extraSubText.c_str(), NULL, 0.0f, NULL);
+                draw_list->AddText(font, subFontSize, ImVec2(subPos.x + 1, subPos.y + 1), IM_COL32(0, 0, 0, shadowAlphaSub), extraSubText.c_str(), NULL, 0.0f, NULL);
                 draw_list->AddText(font, subFontSize, subPos, IM_COL32(200, 230, 255, alpha), extraSubText.c_str(), NULL, 0.0f, NULL);
             }
         }
@@ -3695,8 +3759,8 @@ namespace DX11Hook {
             }
         }
 
-        // 绘制正向的指南针东南西北（根据地图旋转角度推算正确的位置）
-        // [小地图指南针字号] 适当调大指南针文字尺寸（12-16.5px），使其清晰醒目
+        // 绘制正向的指南针东南西北（根据 compassOverWaypoints 决定位于路径点之下或之上）
+        auto drawMinimapCompass = [&]() {
         if (MapRenderState::showCompass) {
             float curCompScale = std::clamp(MapRenderState::compassScale, 0.8f, 2.0f);
             float compassFontSize = std::clamp(16.5f * (IM_MAP_R / 135.0f) * curCompScale, 10.0f * curCompScale, 24.0f * curCompScale);
@@ -3771,6 +3835,10 @@ namespace DX11Hook {
             drawRotatedText(LanguageManager::GetText("COMPASS_S"), 0.0f, textDist, IM_COL32(220, 220, 255, 255));
             drawRotatedText(LanguageManager::GetText("COMPASS_E"), textDist, 0.0f, IM_COL32(220, 220, 255, 255));
             drawRotatedText(LanguageManager::GetText("COMPASS_W"), -textDist, 0.0f, IM_COL32(220, 220, 255, 255));
+        }
+        };
+        if (!MapRenderState::compassOverWaypoints) {
+            drawMinimapCompass();
         }
 
         float scale = IM_MAP_R / ZOOM_RADIUS;
@@ -4445,6 +4513,10 @@ namespace DX11Hook {
                     DrawDeathPointIcon(draw_list, ImVec2(edgeX, edgeZ), "", true);
                 }
             }
+        }
+
+        if (MapRenderState::compassOverWaypoints) {
+            drawMinimapCompass();
         }
 
         // 绘制玩家朝向指示器。如果地图旋转开启，指示器永远朝上 (角度 0)。
@@ -8107,16 +8179,33 @@ namespace DX11Hook {
             static char s_drawerFilter[128] = "";
             bool hasFilter = (s_drawerFilter[0] != '\0');
             float clearBtnW = hasFilter ? (22.0f * curScale) : 0.0f;
+            float regexBtnW = 26.0f * curScale;
             float spacingW = 4.0f * curScale;
-            float rightBtnsW = hasFilter ? (clearBtnW + spacingW) : 0.0f;
+            float rightBtnsW = regexBtnW + spacingW + (hasFilter ? (clearBtnW + spacingW) : 0.0f);
             float inputW = ImGui::GetContentRegionAvail().x - rightBtnsW;
 
             ImGui::PushItemWidth(inputW);
             InputTextWithIME("##DrawerSearchInput", s_drawerFilter, sizeof(s_drawerFilter), LanguageManager::GetText("DRAWER_SEARCH_HINT"));
             ImGui::PopItemWidth();
 
+            ImGui::SameLine(0.0f, spacingW);
+            bool rxActive = MapRenderState::waypointSearchRegex;
+            if (rxActive) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.50f, 0.72f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.60f, 0.85f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.42f, 0.60f, 1.0f));
+            }
+            if (ImGui::Button(".*##DrawerRegexToggle", ImVec2(regexBtnW, 0.0f))) {
+                MapRenderState::waypointSearchRegex = !MapRenderState::waypointSearchRegex;
+                LanguageManager::SaveConfig();
+            }
+            if (rxActive) ImGui::PopStyleColor(3);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", LanguageManager::GetText("WP_SEARCH_REGEX_TIP"));
+            }
+
             if (hasFilter) {
-                ImGui::SameLine();
+                ImGui::SameLine(0.0f, spacingW);
                 PushOreButtonStyle(OreButtonKind::Default);
                 if (ImGui::Button("\xe2\x9c\x95##ClearDrawerSearch", ImVec2(clearBtnW, 0.0f))) { // ✕ 清除
                     s_drawerFilter[0] = '\0';
@@ -8200,7 +8289,22 @@ namespace DX11Hook {
             };
             std::vector<DrawerEntry> entries;
 
-            std::string filterLower = s_drawerFilter;
+            std::string rawDrawerFilter = s_drawerFilter;
+            bool drawerUseRegex = MapRenderState::waypointSearchRegex;
+            if (rawDrawerFilter.rfind("regex:", 0) == 0) {
+                drawerUseRegex = true;
+                rawDrawerFilter = rawDrawerFilter.substr(6);
+            }
+            bool drawerRegexInvalid = false;
+            std::regex drawerRegex;
+            if (drawerUseRegex && !rawDrawerFilter.empty()) {
+                try {
+                    drawerRegex = std::regex(rawDrawerFilter, std::regex_constants::icase | std::regex_constants::ECMAScript);
+                } catch (const std::regex_error&) {
+                    drawerRegexInvalid = true;
+                }
+            }
+            std::string filterLower = rawDrawerFilter;
             std::transform(filterLower.begin(), filterLower.end(), filterLower.begin(), [](unsigned char c) { return (char)::tolower(c); });
 
             {
@@ -8210,12 +8314,19 @@ namespace DX11Hook {
                     if (!s_drawerAllDims && wp.dimId != viewDim && !isNetherCrossOw) continue;
                     std::string wpSet = wp.set.empty() ? "gui.chiyan_default" : wp.set;
                     if (MapRenderState::onlyShowCurrentWaypointSet && wpSet != WaypointManager::GetCurrentWaypointSet()) continue;
-                    if (!filterLower.empty()) {
-                        std::string nameLower = wp.name;
-                        std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(), [](unsigned char c) { return (char)::tolower(c); });
+                    if (!rawDrawerFilter.empty()) {
                         char cBuf[64]; snprintf(cBuf, sizeof(cBuf), "%d %d", wp.x, wp.z);
-                        if (nameLower.find(filterLower) == std::string::npos && std::string(cBuf).find(filterLower) == std::string::npos) {
-                            continue;
+                        if (drawerUseRegex) {
+                            if (drawerRegexInvalid) continue;
+                            if (!std::regex_search(wp.name, drawerRegex) && !std::regex_search(std::string(cBuf), drawerRegex)) {
+                                continue;
+                            }
+                        } else {
+                            std::string nameLower = wp.name;
+                            std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(), [](unsigned char c) { return (char)::tolower(c); });
+                            if (nameLower.find(filterLower) == std::string::npos && std::string(cBuf).find(filterLower) == std::string::npos) {
+                                continue;
+                            }
                         }
                     }
                     float dist = 1e9f;
@@ -8713,6 +8824,14 @@ namespace DX11Hook {
 
         // 鼠标中键平移地图，或 Space+鼠标悬停平移手势
         static bool s_isMidDraggingMap = false;
+        // 失焦/重新聚焦切回时，强制清除残留拖拽状态并忽略当帧异常 MouseDelta
+        bool bigMapHwndForeground = (g_hWnd && GetForegroundWindow() == g_hWnd && !IsIconic(g_hWnd));
+        if (g_bigMapFocusLostReset.exchange(false, std::memory_order_relaxed) || !bigMapHwndForeground) {
+            s_isDraggingMap = false;
+            s_isMidDraggingMap = false;
+            s_isSelectingExportBox = false;
+            io.MouseDelta = ImVec2(0.0f, 0.0f);
+        }
         if (isHoveringCanvas) {
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
                 s_isMidDraggingMap = true;
@@ -8826,7 +8945,7 @@ namespace DX11Hook {
             s_lastZoomTime = std::chrono::steady_clock::now();
             float oldZoom = MapRenderState::bigMapZoom;
             float zoomRate = io.KeyCtrl ? 1.30f : 1.15f;
-            float newZoom = std::clamp(oldZoom * std::pow(zoomRate, io.MouseWheel), 0.01f, 50.0f);
+            float newZoom = std::clamp(oldZoom * std::pow(zoomRate, io.MouseWheel), MapRenderState::GetBigMapMinZoom(), MapRenderState::GetBigMapMaxZoom());
             if (newZoom != oldZoom) {
                 float k = newZoom / oldZoom;
                 MapRenderState::bigMapZoom = newZoom;
@@ -8913,9 +9032,9 @@ namespace DX11Hook {
             // UpdateMapTexture 仍为小地图提供实时纹理
             UpdateMapTexture();
 
-            // 1. 显存 GC 智能保护：仅淘汰视野外部且最远离中心的过剩纹理，绝对禁止淘汰视口内正在可见的纹理！（运动中跳过以杜绝微卡顿）
+            // 1. 显存 GC 智能保护：仅淘汰视野外部且最远离中心的过剩纹理，绝对禁止淘汰视口内正在可见的纹理！（运动中或窗口失焦时跳过以杜绝微卡顿）
             static int s_vramGcTimer = 0;
-            if (!isMapInMotion && ++s_vramGcTimer > 300) {
+            if (bigMapHwndForeground && !isMapInMotion && ++s_vramGcTimer > 300) {
                 s_vramGcTimer = 0;
                 // 单区域高精纹理缓存门限：提升至 1024 个（约 256MB 显存），并严禁淘汰视口内部可见区域
                 if (g_regionSRVs.size() > 1024) {
@@ -8998,8 +9117,8 @@ namespace DX11Hook {
                 draw_list->AddCallback(PointSamplerCallback, nullptr);
             }
 
-            // 3. 异步批量更新当前脏纹理，受单帧配额 8 严格限制（拖拽平移、快速缩放等运动期间暂停更新以确保极致流畅）
-            if (!isMapInMotion) {
+            // 3. 异步批量更新当前脏纹理，受单帧配额 8 严格限制（拖拽平移、快速缩放或窗口失焦期间暂停更新以确保极致流畅）
+            if (bigMapHwndForeground && !isMapInMotion) {
                 std::vector<uint64_t> dirtyHashes;
                 MapCacheManager::PopDirtyTextureHashes(dirtyHashes, 8);
                 for (uint64_t dHash : dirtyHashes) {
@@ -9048,7 +9167,7 @@ namespace DX11Hook {
                 static std::unordered_set<uint64_t> s_dirtyBranchesInView;
                 static uint32_t s_cachedDirtyBranchVersion = 0xFFFFFFFFu;
                 uint32_t currentDirtyVer = MapCacheManager::GetBranchDirtyVersion();
-                if (s_cachedDirtyBranchVersion != currentDirtyVer) {
+                if (!isMapInMotion && s_cachedDirtyBranchVersion != currentDirtyVer) {
                     MapCacheManager::GetDirtyBranchSet(s_dirtyBranchesInView, s_cachedDirtyBranchVersion);
                 }
 
@@ -9137,9 +9256,8 @@ namespace DX11Hook {
                 }
 
                 // 第三阶段：按距离视野中心由近及远构建分支纹理
-                // 运动中（拖拽或快速缩放）：对于 Level 2 (16 个 Region = 1048576 像素) 严禁在运动中同步构建；Level 1 (4 个 Region) 每帧最多允许构建 1 个，且必须在时间预算 (0.5ms) 内。
-                // 静止时：每帧最多构建 3 个，且受时间预算 (3.5ms) 保护，防止掉帧。
-                int branchQuota = isMapInMotion ? (pyramidLevel == 2 ? 0 : 1) : 3;
+                // 拖拽平移期间跳过同步多区域烘焙，确保拖动绝对丝滑；缩放等运动期间仅允许极小配额
+                int branchQuota = (s_isDraggingMap || s_isMidDraggingMap) ? 0 : (isMapInMotion ? (pyramidLevel == 2 ? 0 : 1) : 3);
                 if (candCount > 1) {
                     std::sort(candidates, candidates + candCount, [](const auto& a, const auto& b) {
                         return a.distSq < b.distSq;
@@ -9191,8 +9309,8 @@ namespace DX11Hook {
                     }
                 }
 
-                // 视口内缺失区域异步配额建图：运动中最多建 1 个（且受 0.5ms 时间预算），静止时每帧最多 4 个并受 3.5ms 时间预算
-                int regionQuota = isMapInMotion ? 1 : 4;
+                // 视口内缺失区域异步配额建图：拖拽平移期间暂停同步建图以杜绝卡顿，松手下一帧立即补全
+                int regionQuota = (s_isDraggingMap || s_isMidDraggingMap) ? 0 : (isMapInMotion ? 1 : 4);
                 if (!missingHashes.empty() && texturesCreatedThisFrame < regionQuota) {
                     float viewCenterWx = (minWx + maxWx) * 0.5f;
                     float viewCenterWz = (minWz + maxWz) * 0.5f;
@@ -9488,7 +9606,9 @@ namespace DX11Hook {
                 return ImVec2(px + (x * cosY - y * sinY), py + (x * sinY + y * cosY)); 
             };
 
-            DrawPlayerMarker(draw_list, px, py, rotate);
+            if (MapRenderState::bigMapRenderPlayerArrow) {
+                DrawPlayerMarker(draw_list, px, py, rotate);
+            }
         }
 
         // [Shift+左键框选高清PNG导出] 在大地图上绘制高亮选区框、CAD角标与实时HUD提示
@@ -9920,6 +10040,26 @@ namespace DX11Hook {
         if (!MapRenderState::bigMapHideUI) {
             char infoBuf[256];
             snprintf(infoBuf, sizeof(infoBuf), LanguageManager::GetText("BIGMAP_TITLE"), savedBigMapZoom);
+            if (!MapRenderState::bigMapDisplayZoomLevel) {
+                std::string titleStr = infoBuf;
+                size_t barPos = titleStr.find('|');
+                if (barPos != std::string::npos) {
+                    while (barPos > 0 && titleStr[barPos - 1] == ' ') --barPos;
+                    titleStr = titleStr.substr(0, barPos);
+                }
+                strncpy_s(infoBuf, titleStr.c_str(), sizeof(infoBuf) - 1);
+            }
+            if (MapRenderState::bigMapDisplayCaveTopY && isCave) {
+                std::string titleStr = infoBuf;
+                char topYBuf[64];
+                if (MapRenderState::g_caveTopYAuto) {
+                    snprintf(topYBuf, sizeof(topYBuf), " | %s", LanguageManager::GetText("BIGMAP_CAVE_TOP_Y_AUTO"));
+                } else {
+                    snprintf(topYBuf, sizeof(topYBuf), " | %s: %d", LanguageManager::GetText("BIGMAP_CAVE_TOP_Y"), MapRenderState::g_caveTopY);
+                }
+                titleStr += topYBuf;
+                strncpy_s(infoBuf, titleStr.c_str(), sizeof(infoBuf) - 1);
+            }
             draw_list->AddText(mFont, mFontSize, ImVec2(20.0f * curScale, 20.0f * curScale), IM_COL32(255, 200, 50, 255), infoBuf, NULL, 0.0f, NULL);
             draw_list->AddText(mFont, mFontSize, ImVec2(20.0f * curScale, 20.0f * curScale + mFontSize + 5.0f * curScale), IM_COL32(200, 200, 200, 255), LanguageManager::GetText("BIGMAP_HELP"), NULL, 0.0f, NULL);
         }
@@ -10382,20 +10522,40 @@ namespace DX11Hook {
             ImGui::PopStyleVar(3);
         }
         
-        if (!MapRenderState::bigMapHideUI) {
-            char infoBuf[256];
-            char baseCursorBuf[160];
-            snprintf(baseCursorBuf, sizeof(baseCursorBuf), LanguageManager::GetText("CURSOR_POS"), (int)std::floor(hoverWx), (int)std::floor(hoverWz));
-            if (MapRenderState::bigMapCrossDimCoords && viewDim == 0) {
-                snprintf(infoBuf, sizeof(infoBuf), "%s (%s: %d, %d)",
-                    baseCursorBuf, LanguageManager::GetText("LABEL_NETHER"),
-                    (int)std::floor(hoverWx / 8.0f), (int)std::floor(hoverWz / 8.0f));
-            } else if (MapRenderState::bigMapCrossDimCoords && viewDim == 1) {
-                snprintf(infoBuf, sizeof(infoBuf), "%s (%s: %d, %d)",
-                    baseCursorBuf, LanguageManager::GetText("LABEL_OVERWORLD"),
-                    (int)std::floor(hoverWx * 8.0f), (int)std::floor(hoverWz * 8.0f));
+        if (!MapRenderState::bigMapHideUI && (MapRenderState::bigMapShowCursorCoords || (MapRenderState::bigMapDisplayDistances && viewDim == currentDim))) {
+            char infoBuf[256] = "";
+            char distSuffix[48] = "";
+            if (MapRenderState::bigMapDisplayDistances && viewDim == currentDim) {
+                double ddx = (double)hoverWx - (double)g_playerBlockX;
+                double ddz = (double)hoverWz - (double)g_playerBlockZ;
+                double dDist = std::sqrt(ddx * ddx + ddz * ddz);
+                int kmThresh = MapRenderState::waypointDistanceKmThreshold;
+                int kmPrec = std::clamp(MapRenderState::bigMapDistancePrecision, 0, 2);
+                if (kmThresh > 0 && dDist >= (double)kmThresh) {
+                    char fmtBuf[24];
+                    snprintf(fmtBuf, sizeof(fmtBuf), " | %%.%dfkm", kmPrec);
+                    snprintf(distSuffix, sizeof(distSuffix), fmtBuf, dDist / 1000.0);
+                } else {
+                    snprintf(distSuffix, sizeof(distSuffix), " | %.0fm", dDist);
+                }
+            }
+            if (MapRenderState::bigMapShowCursorCoords) {
+                char baseCursorBuf[160];
+                snprintf(baseCursorBuf, sizeof(baseCursorBuf), LanguageManager::GetText("CURSOR_POS"), (int)std::floor(hoverWx), (int)std::floor(hoverWz));
+                if (MapRenderState::bigMapCrossDimCoords && viewDim == 0) {
+                    snprintf(infoBuf, sizeof(infoBuf), "%s (%s: %d, %d)%s",
+                        baseCursorBuf, LanguageManager::GetText("LABEL_NETHER"),
+                        (int)std::floor(hoverWx / 8.0f), (int)std::floor(hoverWz / 8.0f), distSuffix);
+                } else if (MapRenderState::bigMapCrossDimCoords && viewDim == 1) {
+                    snprintf(infoBuf, sizeof(infoBuf), "%s (%s: %d, %d)%s",
+                        baseCursorBuf, LanguageManager::GetText("LABEL_OVERWORLD"),
+                        (int)std::floor(hoverWx * 8.0f), (int)std::floor(hoverWz * 8.0f), distSuffix);
+                } else {
+                    snprintf(infoBuf, sizeof(infoBuf), "%s%s", baseCursorBuf, distSuffix);
+                }
             } else {
-                snprintf(infoBuf, sizeof(infoBuf), "%s", baseCursorBuf);
+                const char* trimmed = (distSuffix[0] == ' ' && distSuffix[1] == '|' && distSuffix[2] == ' ') ? (distSuffix + 3) : distSuffix;
+                snprintf(infoBuf, sizeof(infoBuf), "%s", trimmed);
             }
             ImVec2 textSize = mFont->CalcTextSizeA(mFontSize, FLT_MAX, 0.0f, infoBuf);
             float padH = 15.0f * curScale;
@@ -10423,8 +10583,8 @@ namespace DX11Hook {
             }
             wasBigMapOpen = MapRenderState::showBigMap;
 
-            // 前置条件：鼠标悬停画布
-            bool canQuery = isHoveringCanvas;
+            // 前置条件：开启悬停群系显示、鼠标悬停画布且未处于拖拽/缩放运动中（避免拖动期间频繁加锁查询生物群系导致卡顿）
+            bool canQuery = MapRenderState::bigMapShowHoveredBiome && isHoveringCanvas && !isMapInMotion;
             MapRenderState::hoverBiomeFrameCounter++;
             bool frameThrottle = (MapRenderState::hoverBiomeFrameCounter >= 6);
             float dxh = hoverWx - MapRenderState::hoverBiomeLastQueryX;
@@ -10454,8 +10614,8 @@ namespace DX11Hook {
                         ok = true;
                     }
                     // [优先级2] 实时查询（仅对当前已加载区块有效，刚进入尚未扫描的新区域，且仅物理维度有效）
-                    // 使用 SafeGetSurfaceY 验证区块已加载，避免部分加载区块返回错误生物群系
-                    if (!ok && g_clientInstance && (viewDim == currentDim) && (currentDim != 1)) {
+                    // 窗口失焦或暂停菜单/原生界面打开期间跳过实时 BlockSource 探测，避免 SEH 异常导致的拖动卡顿
+                    if (!ok && bigMapHwndForeground && !IsMinecraftNativeScreenOpen() && g_clientInstance && (viewDim == currentDim) && (currentDim != 1)) {
                         BlockSource* region = g_clientInstance->getRegion();
                         if (region) {
                             // 区块加载探测：SafeGetSurfaceY 返回有效 Y 表示区块已加载
@@ -11406,9 +11566,10 @@ namespace DX11Hook {
 
             // 1. 传送到该玩家 / 实体
             const char* tpText = (selectedEntity.type == 0) ? LanguageManager::GetText("TELEPORT_TO_PLAYER") : LanguageManager::GetText("TELEPORT_TO_ENTITY");
+            if (!MapRenderState::allowMapTeleport) ImGui::BeginDisabled();
             if (ImGui::Selectable(tpText)) {
                 if (selectedEntity.type == 0 && !selectedEntity.nameTag.empty() && g_localPlayer) {
-                    std::string cmd = "tp " + selectedEntity.nameTag;
+                    std::string cmd = MapRenderState::FormatPlayerTeleportCommand(selectedEntity.nameTag);
                     SendServerCommand(*g_localPlayer, cmd);
                 } else {
                     MapRenderState::tpTargetX = selectedEntity.x;
@@ -11422,6 +11583,7 @@ namespace DX11Hook {
                 }
                 ImGui::CloseCurrentPopup();
             }
+            if (!MapRenderState::allowMapTeleport) ImGui::EndDisabled();
 
             // 2. 在聊天栏中分享位置
             if (ImGui::Selectable(LanguageManager::GetText("SHARE_LOCATION_CHAT"))) {
@@ -11511,7 +11673,9 @@ namespace DX11Hook {
             ImGui::BeginGroup();
 
             // 1. 放大按钮 + ；支持最大放大至 50.0f
-            bool canZoomIn = (MapRenderState::bigMapZoom < 50.0f);
+            float minZoom = MapRenderState::GetBigMapMinZoom();
+            float maxZoom = MapRenderState::GetBigMapMaxZoom();
+            bool canZoomIn = (MapRenderState::bigMapZoom < maxZoom);
             if (!canZoomIn) ImGui::BeginDisabled();
             ImGui::PushButtonRepeat(true);
             bool clickZoomIn = ImGui::Button("##BigMapZoomInMerged", ImVec2(zBtnSz, zBtnSz));
@@ -11536,8 +11700,8 @@ namespace DX11Hook {
                 ImGui::SetTooltip("%s", LanguageManager::GetText("BIGMAP_ZOOM_IN"));
             }
 
-            // 2. 缩小按钮 - ；支持最小缩小至 0.01f
-            bool canZoomOut = (MapRenderState::bigMapZoom > 0.01f);
+            // 2. 缩小按钮 -
+            bool canZoomOut = (MapRenderState::bigMapZoom > minZoom);
             if (!canZoomOut) ImGui::BeginDisabled();
             ImGui::PushButtonRepeat(true);
             bool clickZoomOut = ImGui::Button("##BigMapZoomOutMerged", ImVec2(zBtnSz, zBtnSz));
@@ -11571,7 +11735,7 @@ namespace DX11Hook {
                 float oldZoom = MapRenderState::bigMapZoom;
                 float zoomFactor = io.KeyCtrl ? 1.40f : 1.20f;
                 float newZoom = oldZoom * zoomFactor;
-                if (newZoom > 50.0f) newZoom = 50.0f;
+                if (newZoom > maxZoom) newZoom = maxZoom;
                 if (newZoom != oldZoom) {
                     float k = newZoom / oldZoom;
                     MapRenderState::bigMapZoom = newZoom;
@@ -11585,7 +11749,7 @@ namespace DX11Hook {
                 float oldZoom = MapRenderState::bigMapZoom;
                 float zoomFactor = io.KeyCtrl ? 1.40f : 1.20f;
                 float newZoom = oldZoom / zoomFactor;
-                if (newZoom < 0.01f) newZoom = 0.01f;
+                if (newZoom < minZoom) newZoom = minZoom;
                 if (newZoom != oldZoom) {
                     float k = newZoom / oldZoom;
                     MapRenderState::bigMapZoom = newZoom;
@@ -11797,6 +11961,9 @@ namespace DX11Hook {
                 { "HOTKEY_SELECT_EXPORT_AREA",    &MapRenderState::g_hotkeys.selectExportArea,     defaults.selectExportArea,     true  },
                 { "HOTKEY_TOGGLE_SLIME_CHUNKS",   &MapRenderState::g_hotkeys.toggleSlimeChunks,    defaults.toggleSlimeChunks,    true  },
                 { "HOTKEY_TOGGLE_LIGHT_OVERLAY",  &MapRenderState::g_hotkeys.toggleLightOverlay,   defaults.toggleLightOverlay,   true  },
+                { "HOTKEY_BIGMAP_ZOOM_IN",        &MapRenderState::g_hotkeys.bigMapZoomIn,         defaults.bigMapZoomIn,         true  },
+                { "HOTKEY_BIGMAP_ZOOM_OUT",       &MapRenderState::g_hotkeys.bigMapZoomOut,        defaults.bigMapZoomOut,        true  },
+                { "HOTKEY_TOGGLE_BIGMAP_DIM",     &MapRenderState::g_hotkeys.toggleBigMapDimension,defaults.toggleBigMapDimension,true  },
                 { "HOTKEY_SWITCH_WAYPOINT_SET",   &MapRenderState::g_hotkeys.switchWaypointSet,    defaults.switchWaypointSet,    true  },
                 { "HOTKEY_TOGGLE_HIGHWAYS",       &MapRenderState::g_hotkeys.toggleHighways,       defaults.toggleHighways,       true  },
                 { "HOTKEY_TOGGLE_ANARCHY_SETTINGS",&MapRenderState::g_hotkeys.toggleAnarchySettings,defaults.toggleAnarchySettings,true  },
@@ -12317,9 +12484,27 @@ namespace DX11Hook {
             // 顶栏第一排：搜索栏、粘贴导入分享路径点与新建按钮
             static std::string s_pasteImportMsg;
             static auto s_pasteImportTime = std::chrono::steady_clock::now();
-            ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x - 245.0f * curScale);
+            ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x - 280.0f * curScale);
             InputTextWithIME("##WPSearch", searchBuf, sizeof(searchBuf), LanguageManager::GetText("SEARCH_HINT"));
             ImGui::PopItemWidth();
+
+            ImGui::SameLine();
+            {
+                bool rxOn = MapRenderState::waypointSearchRegex;
+                if (rxOn) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.50f, 0.72f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.60f, 0.85f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.42f, 0.60f, 1.0f));
+                }
+                if (ImGui::Button(".*##WPRegexToggle", ImVec2(28.0f * curScale, 0))) {
+                    MapRenderState::waypointSearchRegex = !MapRenderState::waypointSearchRegex;
+                    LanguageManager::SaveConfig();
+                }
+                if (rxOn) ImGui::PopStyleColor(3);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", LanguageManager::GetText("WP_SEARCH_REGEX_TIP"));
+                }
+            }
 
             ImGui::SameLine();
             if (ImGui::Button(LanguageManager::GetText("WP_PASTE_IMPORT"), ImVec2(90.0f * curScale, 0))) {
@@ -12614,7 +12799,22 @@ namespace DX11Hook {
             int locateX = 0, locateY = 0, locateZ = 0, locateDim = 0;
             int locateIsCave = -1;
 
-            std::string query = searchBuf;
+            std::string rawQuery = searchBuf;
+            bool wpUseRegex = MapRenderState::waypointSearchRegex;
+            if (rawQuery.rfind("regex:", 0) == 0) {
+                wpUseRegex = true;
+                rawQuery = rawQuery.substr(6);
+            }
+            bool wpRegexInvalid = false;
+            std::regex wpRegex;
+            if (wpUseRegex && !rawQuery.empty()) {
+                try {
+                    wpRegex = std::regex(rawQuery, std::regex_constants::icase | std::regex_constants::ECMAScript);
+                } catch (const std::regex_error&) {
+                    wpRegexInvalid = true;
+                }
+            }
+            std::string query = rawQuery;
             for (char& c : query) { if (c >= 'A' && c <= 'Z') c += 32; }
 
             std::string curActiveSet = WaypointManager::GetCurrentWaypointSet();
@@ -12634,13 +12834,21 @@ namespace DX11Hook {
                             if (wp.folder != MapRenderState::waypointFolderFilter) continue; // 仅指定文件夹
                         }
                     }
-                    if (!query.empty()) {
-                        std::string lowerName = wp.name;
-                        for (char& c : lowerName) { if (c >= 'A' && c <= 'Z') c += 32; }
-                        if (lowerName.find(query) == std::string::npos) continue;
+                    if (!rawQuery.empty()) {
+                        if (wpUseRegex) {
+                            if (wpRegexInvalid) continue;
+                            if (!std::regex_search(wp.name, wpRegex)) continue;
+                        } else {
+                            std::string lowerName = wp.name;
+                            for (char& c : lowerName) { if (c >= 'A' && c <= 'Z') c += 32; }
+                            if (lowerName.find(query) == std::string::npos) continue;
+                        }
                     }
                     displayList.push_back(wp);
                 }
+            }
+            if (wpRegexInvalid) {
+                ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.35f, 1.0f), "%s", LanguageManager::GetText("WP_SEARCH_REGEX_INVALID"));
             }
 
             // 排序计算：启用的路径点始终排在禁用的路径点之前，同状态下置顶项优先排前
@@ -13084,6 +13292,28 @@ namespace DX11Hook {
                     ImGui::SameLine();
                     ImGui::SetCursorPosY(rowBaseY + 4.0f * curScale);
                     ImGui::TextColored(dimCol, "%s", dimBuf);
+                }
+
+                // Ambiguous Y 检测徽标
+                {
+                    const char* ambKey = nullptr;
+                    if (wp.dimId == 0 && (wp.y < -64 || wp.y > 320)) {
+                        ambKey = "WP_AMBIGUOUS_Y_RANGE";
+                    } else if (wp.dimId == 1 && (wp.y <= 0 || wp.y >= 128)) {
+                        ambKey = "WP_AMBIGUOUS_Y_NETHER";
+                    } else if (wp.dimId == 2 && (wp.y < 0 || wp.y > 256)) {
+                        ambKey = "WP_AMBIGUOUS_Y_RANGE";
+                    } else if (wp.y == 320) {
+                        ambKey = "WP_AMBIGUOUS_Y_PLACEHOLDER";
+                    }
+                    if (ambKey != nullptr) {
+                        ImGui::SameLine();
+                        ImGui::SetCursorPosY(rowBaseY + 4.0f * curScale);
+                        ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.25f, 1.0f), "[Y?]");
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s", LanguageManager::GetText(ambKey));
+                        }
+                    }
                 }
 
                 // 记录上一项真实右边界（TextColored 会换行重置 GetCursorPosX）
@@ -15258,6 +15488,18 @@ namespace DX11Hook {
             ImGui::Separator();
             ImGui::Spacing();
 
+            // 4. 包含高亮层 (Include Highlights) - 持久保存
+            if (ImGui::Checkbox(LanguageManager::GetText("EXPORT_OPT_HIGHLIGHTS"), &MapRenderState::exportIncludeHighlights)) {
+                LanguageManager::SaveConfig();
+            }
+            ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + 480.0f * curScale);
+            ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.65f, 1.0f), "%s", LanguageManager::GetText("EXPORT_OPT_HIGHLIGHTS_DESC"));
+            ImGui::PopTextWrapPos();
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
             // 3.5 夜间模式导出 (Nighttime) - 模拟夜间光照与光源发光效果导出 PNG
             if (ImGui::Checkbox(LanguageManager::GetText("EXPORT_NIGHTTIME"), &MapRenderState::exportNighttime)) {
                 LanguageManager::SaveConfig();
@@ -15549,30 +15791,34 @@ namespace DX11Hook {
             }
 
             if (uiActiveNow || isNativeScreen) {
+                static LPCTSTR s_lastAppliedWin32Cursor = nullptr;
                 CURSORINFO curInfo = { sizeof(CURSORINFO) };
                 if (GetCursorInfo(&curInfo)) {
-                    if (!(curInfo.flags & CURSOR_SHOWING)) {
+                    bool cursorHidden = !(curInfo.flags & CURSOR_SHOWING);
+                    if (cursorHidden) {
                         SafeShowHardwareCursor();
                         SafeReleaseClientMouse();
+                        s_lastAppliedWin32Cursor = nullptr;
                     }
+                    LPCTSTR desiredCursor = IDC_ARROW;
                     if (uiActiveNow) {
                         ImGuiMouseCursor cursor = ImGui::GetCurrentContext() ? ImGui::GetMouseCursor() : ImGuiMouseCursor_Arrow;
-                        LPCTSTR win32Cursor = IDC_ARROW;
                         switch (cursor) {
-                            case ImGuiMouseCursor_Arrow:        win32Cursor = IDC_ARROW; break;
-                            case ImGuiMouseCursor_TextInput:    win32Cursor = IDC_IBEAM; break;
-                            case ImGuiMouseCursor_ResizeAll:    win32Cursor = IDC_SIZEALL; break;
-                            case ImGuiMouseCursor_ResizeEW:     win32Cursor = IDC_SIZEWE; break;
-                            case ImGuiMouseCursor_ResizeNS:     win32Cursor = IDC_SIZENS; break;
-                            case ImGuiMouseCursor_ResizeNESW:   win32Cursor = IDC_SIZENESW; break;
-                            case ImGuiMouseCursor_ResizeNWSE:   win32Cursor = IDC_SIZENWSE; break;
-                            case ImGuiMouseCursor_Hand:         win32Cursor = IDC_HAND; break;
-                            case ImGuiMouseCursor_NotAllowed:   win32Cursor = IDC_NO; break;
-                            default:                            win32Cursor = IDC_ARROW; break;
+                            case ImGuiMouseCursor_Arrow:        desiredCursor = IDC_ARROW; break;
+                            case ImGuiMouseCursor_TextInput:    desiredCursor = IDC_IBEAM; break;
+                            case ImGuiMouseCursor_ResizeAll:    desiredCursor = IDC_SIZEALL; break;
+                            case ImGuiMouseCursor_ResizeEW:     desiredCursor = IDC_SIZEWE; break;
+                            case ImGuiMouseCursor_ResizeNS:     desiredCursor = IDC_SIZENS; break;
+                            case ImGuiMouseCursor_ResizeNESW:   desiredCursor = IDC_SIZENESW; break;
+                            case ImGuiMouseCursor_ResizeNWSE:   desiredCursor = IDC_SIZENWSE; break;
+                            case ImGuiMouseCursor_Hand:         desiredCursor = IDC_HAND; break;
+                            case ImGuiMouseCursor_NotAllowed:   desiredCursor = IDC_NO; break;
+                            default:                            desiredCursor = IDC_ARROW; break;
                         }
-                        SafeSetCursorInternal(LoadCursor(NULL, win32Cursor));
-                    } else if (isNativeScreen) {
-                        SafeSetCursorInternal(LoadCursor(NULL, IDC_ARROW));
+                    }
+                    if (cursorHidden || desiredCursor != s_lastAppliedWin32Cursor) {
+                        SafeSetCursorInternal(LoadCursor(NULL, desiredCursor));
+                        s_lastAppliedWin32Cursor = desiredCursor;
                     }
                 }
             }

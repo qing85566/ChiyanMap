@@ -2,6 +2,7 @@
 #include "state/WaypointManager.h"
 #include "state/MultiworldManager.h"
 #include "mod/ChiyanMap.h"
+#include "worldgen/BedrockBiomeValidator.h"
 #include <fstream>
 #include <filesystem>
 #include <cstring>
@@ -84,11 +85,19 @@ namespace MapCacheManager {
                 WriteFile(h, pidStr.data(), (DWORD)pidStr.size(), &written, NULL);
                 FlushFileBuffers(h);
             } else if (GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_LOCK_VIOLATION) {
-                s_cacheLockedByAnotherProcess.store(true);
-                chiyan_map::ChiyanMap::getInstance().getSelf().getLogger().warn(
-                    "[ChiyanMap] Cache directory '{}' is locked by another game process (.cache.lock). Entering safe read-only disk mode.",
-                    lockDir.string()
-                );
+                if (MapRenderState::ignoreMapLocks) {
+                    s_cacheLockedByAnotherProcess.store(false);
+                    chiyan_map::ChiyanMap::getInstance().getSelf().getLogger().warn(
+                        "[ChiyanMap] Cache directory '{}' is locked by another game process (.cache.lock), but ignoreMapLocks is enabled. Continuing in read/write mode.",
+                        lockDir.string()
+                    );
+                } else {
+                    s_cacheLockedByAnotherProcess.store(true);
+                    chiyan_map::ChiyanMap::getInstance().getSelf().getLogger().warn(
+                        "[ChiyanMap] Cache directory '{}' is locked by another game process (.cache.lock). Entering safe read-only disk mode.",
+                        lockDir.string()
+                    );
+                }
             }
         } catch (...) {}
     }
@@ -551,7 +560,8 @@ namespace MapCacheManager {
 
             // 通道 2：低频保存与 LRU 内存上限控制 (Max Loaded Regions)
             auto now = std::chrono::steady_clock::now();
-            if (std::chrono::duration_cast<std::chrono::seconds>(now - lastSaveTime).count() >= 2) {
+            long long saveIntervalSec = MapRenderState::forceFastMapWriting ? 1 : 2;
+            if (std::chrono::duration_cast<std::chrono::seconds>(now - lastSaveTime).count() >= saveIntervalSec) {
                 lastSaveTime = now;
                 bool lockedByOther = s_cacheLockedByAnotherProcess.load();
                 std::vector<std::pair<uint64_t, RegionData>> regionsToSave;
@@ -1489,7 +1499,8 @@ namespace MapCacheManager {
     }
 
     bool FetchRegionTextureData(uint64_t hash, uint8_t* outBuffer, bool forceCopy) {
-        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        std::unique_lock<std::mutex> lock(g_cacheMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return false;
         auto it = g_loadedRegions.find(hash);
         if (it == g_loadedRegions.end()) {
             if (s_existingRegionFiles.contains(hash)) {
@@ -1525,7 +1536,8 @@ namespace MapCacheManager {
     }
 
     bool IsBranchPyramidDirty(uint64_t branchHash) {
-        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        std::unique_lock<std::mutex> lock(g_cacheMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return false;
         auto it = s_branchDirtyMap.find(branchHash);
         if (it == s_branchDirtyMap.end()) return true;
         return it->second;
@@ -1536,7 +1548,8 @@ namespace MapCacheManager {
     }
 
     void GetDirtyBranchSet(std::unordered_set<uint64_t>& outSet, uint32_t& outVersion) {
-        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        std::unique_lock<std::mutex> lock(g_cacheMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
         outSet.clear();
         for (const auto& pair : s_branchDirtyMap) {
             if (pair.second) {
@@ -1559,7 +1572,8 @@ namespace MapCacheManager {
         // 无论何种情况，首先无条件清零输出缓冲区！彻底杜绝静态缓冲区残留污染导致的地图块重复/叠影 Bug！
         std::memset(outBuffer, 0, REGION_SIZE * REGION_SIZE * 4);
 
-        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        std::unique_lock<std::mutex> lock(g_cacheMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return false;
         bool branchDirty = true;
         auto dirtyIt = s_branchDirtyMap.find(branchHash);
         if (dirtyIt != s_branchDirtyMap.end()) {
@@ -2131,7 +2145,8 @@ namespace MapCacheManager {
     // 已扫描区域即使区块卸载也能命中（核心修复点）
     // ==========================================
     bool GetCachedBiomeName(int worldX, int worldZ, std::string& outName) {
-        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        std::unique_lock<std::mutex> lock(g_cacheMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return false;
         int rx = (worldX < 0 ? (worldX + 1) / REGION_SIZE - 1 : worldX / REGION_SIZE);
         int rz = (worldZ < 0 ? (worldZ + 1) / REGION_SIZE - 1 : worldZ / REGION_SIZE);
         uint64_t hash = GetRegionHash(rx, rz);
@@ -2139,7 +2154,7 @@ namespace MapCacheManager {
         auto it = g_loadedRegions.find(hash);
         if (it == g_loadedRegions.end()) {
             // 区域未加载 → 若磁盘存在则排队异步加载，下次查询可命中
-            if (s_existingRegionFiles.contains(hash)) {
+            if (s_existingRegionFiles.contains(hash) && g_loadQueue.size() < 256) {
                 g_loadedRegions[hash] = nullptr;
                 g_loadQueue.push_back(hash);
             }
@@ -2958,17 +2973,54 @@ namespace MapCacheManager {
                 std::fill(buf32, buf32 + totalPixels, 0xFF141414u);
 
                 // 将每个世界方块以最近邻整数倍无损填充为 pixelScale x pixelScale 的纯色像素块
+                bool exportHighlights = MapRenderState::exportIncludeHighlights;
+                bool exportSlime = exportHighlights && MapRenderState::showSlimeChunks && (viewDim == 0);
+                bool exportGrid = exportHighlights && MapRenderState::showChunkGrid;
                 for (int lz = 0; lz < (int)fullH; ++lz) {
+                    int wz = minBlockZ + lz;
+                    int chZ = (wz < 0 ? (wz + 1) / 16 - 1 : wz / 16);
+                    bool isChunkEdgeZ = exportGrid && (((wz % 16) + 16) % 16 == 0);
                     for (int lx = 0; lx < (int)fullW; ++lx) {
+                        int wx = minBlockX + lx;
                         uint8_t r, g, b, a;
-                        sampleRawWorldPixel(minBlockX + lx, minBlockZ + lz, r, g, b, a);
+                        sampleRawWorldPixel(wx, wz, r, g, b, a);
                         if (a >= 10) {
+                            if (exportSlime) {
+                                int chX = (wx < 0 ? (wx + 1) / 16 - 1 : wx / 16);
+                                if (ChiyanMap::WorldGen::BedrockStructureFinder::IsSlimeChunk({static_cast<std::int64_t>(chX), static_cast<std::int64_t>(chZ)})) {
+                                    r = (uint8_t)(r * 0.65f + 105.0f * 0.35f);
+                                    g = (uint8_t)(g * 0.65f + 214.0f * 0.35f);
+                                    b = (uint8_t)(b * 0.65f + 99.0f * 0.35f);
+                                }
+                            }
                             uint32_t rgba = (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | 0xFF000000u;
                             int basePx = lx * pixelScale;
                             int basePz = lz * pixelScale;
                             for (int sz = 0; sz < pixelScale; ++sz) {
                                 uint32_t* rowPtr = buf32 + (size_t)(basePz + sz) * (size_t)outW + (size_t)basePx;
                                 std::fill(rowPtr, rowPtr + pixelScale, rgba);
+                            }
+                            if (exportGrid) {
+                                bool isChunkEdgeX = (((wx % 16) + 16) % 16 == 0);
+                                if (isChunkEdgeZ) {
+                                    uint32_t* edgeRow = buf32 + (size_t)basePz * (size_t)outW + (size_t)basePx;
+                                    for (int sx = 0; sx < pixelScale; ++sx) {
+                                        uint32_t px = edgeRow[sx];
+                                        uint8_t er = (uint8_t)(((px) & 0xFF) * 0.55f + 255.0f * 0.45f);
+                                        uint8_t eg = (uint8_t)(((px >> 8) & 0xFF) * 0.55f + 255.0f * 0.45f);
+                                        uint8_t eb = (uint8_t)(((px >> 16) & 0xFF) * 0.55f + 255.0f * 0.45f);
+                                        edgeRow[sx] = (uint32_t)er | ((uint32_t)eg << 8) | ((uint32_t)eb << 16) | 0xFF000000u;
+                                    }
+                                }
+                                if (isChunkEdgeX) {
+                                    for (int sz = 0; sz < pixelScale; ++sz) {
+                                        uint32_t& px = buf32[(size_t)(basePz + sz) * (size_t)outW + (size_t)basePx];
+                                        uint8_t er = (uint8_t)(((px) & 0xFF) * 0.55f + 255.0f * 0.45f);
+                                        uint8_t eg = (uint8_t)(((px >> 8) & 0xFF) * 0.55f + 255.0f * 0.45f);
+                                        uint8_t eb = (uint8_t)(((px >> 16) & 0xFF) * 0.55f + 255.0f * 0.45f);
+                                        px = (uint32_t)er | ((uint32_t)eg << 8) | ((uint32_t)eb << 16) | 0xFF000000u;
+                                    }
+                                }
                             }
                         }
                     }

@@ -32,6 +32,7 @@ void registerAllHooks() {
     LocalPlayerJumpFromGroundHook::hook();
     LocalPlayerSetSneakingHook::hook();
     LocalPlayerIsImmobileHook::hook();
+    LevelRendererRenderLevelHook::hook();
 }
 
 void hookClientInstanceUpdate() {
@@ -70,6 +71,7 @@ void unregisterAllHooks() {
     LocalPlayerJumpFromGroundHook::unhook();
     LocalPlayerSetSneakingHook::unhook();
     LocalPlayerIsImmobileHook::unhook();
+    LevelRendererRenderLevelHook::unhook();
 }
 
 void shutdownCacheWriteThread() {
