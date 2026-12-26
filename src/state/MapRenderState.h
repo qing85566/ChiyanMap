@@ -32,6 +32,8 @@ namespace MapRenderState {
     inline bool bigMapUnlimitedZoomIn = false;  // 全屏大地图无限制放大 (最大 200.0x)
     inline bool bigMapUnlimitedZoomOut = false; // 全屏大地图无限制缩小 (最小 0.001x)
     inline bool bigMapDisplayCaveTopY = true;   // 全屏大地图洞穴视图标题栏显示 Top Y
+    inline int  bigMapLayerMode = 0;            // 大地图视图模式: 0=常规, 1=地形等高线, 2=纯生物群系
+    inline int  topoMaxHeight = 192;            // 地形等高线模式最大高度 (64~320)
     inline float GetBigMapMinZoom() { return bigMapUnlimitedZoomOut ? 0.001f : 0.01f; }
     inline float GetBigMapMaxZoom() { return bigMapUnlimitedZoomIn ? 200.0f : 50.0f; }
     inline bool bigMapHideUI = false;      // 大地图全套界面隐藏状态 (按 F1 切换)
@@ -496,6 +498,10 @@ namespace MapRenderState {
     inline bool show3DWaypointBeams = true;        // 渲染 3D 贯天信标光柱
     inline bool useNativeBeaconBeams = true;       // 调用原版游戏内置信标光柱
     inline bool show3DWaypointLabels = true;       // 悬浮显示航点名称标签
+    inline bool waypoint3DLabelUseColor = false;   // 3D 名称标签使用路径点自身颜色
+    inline bool waypoint3DAutoHideLabel = false;   // 准心靠近时自动隐藏 3D 名称标牌
+    inline int  waypoint3DAutoHideAngleX = 8;      // 自动隐藏水平视角阈值 (2~45°)
+    inline int  waypoint3DAutoHideAngleY = 8;      // 自动隐藏垂直视角阈值 (2~45°)
     inline bool show3DWaypointDistance = true;     // 悬浮显示距离数值
     inline bool waypoint3DClampToScreen = true;    // 屏幕边缘方位指示与贴边吸附
     inline int  waypoint3DMaxDistance = 5000;      // 最大渲染距离 (格)，0 为无限制
@@ -568,6 +574,7 @@ namespace MapRenderState {
     inline bool entityDepth = true;             // 显示实体深度 (按相对高低差渐变暗化)
     inline int  entityHeightLimit = 0;          // 实体垂直高度限制 (0=不限)
     inline bool autoRemoveDeathpoints = true;   // 靠近6方块内自动清除死亡点
+    inline int  autoRemoveDeathpointDistance = 6; // 自动移除死亡点触发距离 (2~32 格)
     inline bool enlargeMinimapToggle = false;   // 放大小地图按键视为切换 (false=按住, true=切换)
     inline std::atomic<bool> g_enlargeHeld{false}; // 放大小地图按住状态
     inline bool g_enlargeToggled = false;       // 放大小地图切换状态
@@ -584,6 +591,15 @@ namespace MapRenderState {
     inline bool  reverseEntityRadar = false;   // 反转雷达渲染顺序
     inline bool  entityIconNameFallback = false; // 找不到图标时回退显示实体名称
     inline bool  radarItemFrames = false;      // 用点显示物品展示框
+    inline int   radarMaxPlayers = 0;          // 雷达最大玩家数 (0=不限)
+    inline int   radarMaxMobs = 0;             // 雷达最大敌对生物数 (0=不限)
+    inline int   radarMaxAnimals = 0;          // 雷达最大动物/友好生物数 (0=不限)
+    inline int   radarMaxVillagers = 0;        // 雷达最大村民数 (0=不限)
+    inline int   radarMaxAmbient = 0;          // 雷达最大环境生物数 (0=不限)
+    inline int   radarLateralDistance = 0;     // 雷达横向范围 (0=不限, 最大256)
+    inline int   radarVerticalDistance = 0;    // 雷达垂直范围 (0=不限, 最大128)
+    inline bool  radarHideSneaking = false;    // 隐藏潜行实体
+    inline bool  radarHideSpectators = true;   // 隐藏旁观者玩家
     inline float untamedColor[4] = { 1.0f, 0.85f, 0.25f, 1.0f }; // 未驯服生物回退点颜色
     inline float radarDepthFadeStart = 1.5f;   // 景深淡出起始高度差 (默认 1.5 格, 1.0~30.0)
     inline char  radarFilterInclude[128] = ""; // 自定义包含规则 (逗号分隔通配符, 非空则仅显示匹配项)
@@ -792,7 +808,10 @@ namespace MapRenderState {
     inline bool infoShowTime = false;         // 显示游戏时间与现实时间 (第5项: 默认关)
     inline bool infoShowLight = false;        // 显示方块光照等级 (默认关)
     inline bool infoShowChunkCoords = false;  // 显示区块局部坐标与索引 (默认关)
-    inline bool infoShowDimension = false;    // 显示当前维度名称 (默认关)
+    inline bool infoShowDimension = false;    // 显示当前维度名称
+    inline bool infoShowFps = false;          // 显示实时 FPS
+    inline bool infoShowMoonPhase = false;    // 显示当前月相
+    inline bool infoShowRegionCoords = false; // 显示当前 Region 区域坐标 (默认关)
     inline int  minimapTextAlign = 1;         // 信息文本对齐: 0=左对齐, 1=居中(默认), 2=右对齐
     inline bool hideMinimapUnderScreen = true;// 打开背包/箱子/聊天栏等原生界面时隐藏小地图 (默认开)
     inline bool infoShowBackground = true;    // 显示小地图信息栏深色背景底板 (默认开)
@@ -1237,17 +1256,31 @@ namespace MapRenderState {
         infoShowLight = false;
         infoShowChunkCoords = false;
         infoShowDimension = false;
+        infoShowFps = false;
+        infoShowMoonPhase = false;
+        infoShowRegionCoords = false;
         minimapTextAlign = 1;
         hideMinimapUnderScreen = true;
         radarHeightIndicators = true;
         entityDepth = true;
         alwaysShowNametags = true;
         entityHeightLimit = 0;
+        radarItemFrames = false;
+        radarMaxPlayers = 0;
+        radarMaxMobs = 0;
+        radarMaxAnimals = 0;
+        radarMaxVillagers = 0;
+        radarMaxAmbient = 0;
+        radarLateralDistance = 0;
+        radarVerticalDistance = 0;
+        radarHideSneaking = false;
+        radarHideSpectators = true;
         radarShowPlayers = true;
         radarShowHostile = true;
         radarShowFriendly = true;
         radarShowItems = false;
         autoRemoveDeathpoints = true;
+        autoRemoveDeathpointDistance = 6;
         enlargeMinimapToggle = false;
         showWaypointDistance = false;
         renderWaypointBackgrounds = true;
@@ -1272,6 +1305,10 @@ namespace MapRenderState {
         show3DWaypointBeams = true;
         useNativeBeaconBeams = true;
         show3DWaypointLabels = true;
+        waypoint3DLabelUseColor = false;
+        waypoint3DAutoHideLabel = false;
+        waypoint3DAutoHideAngleX = 8;
+        waypoint3DAutoHideAngleY = 8;
         show3DWaypointDistance = true;
         waypoint3DClampToScreen = true;
 
@@ -1303,6 +1340,8 @@ namespace MapRenderState {
         bigMapUnlimitedZoomIn = false;
         bigMapUnlimitedZoomOut = false;
         bigMapDisplayCaveTopY = true;
+        bigMapLayerMode = 0;
+        topoMaxHeight = 192;
         bigMapShowEntities = false;
         bigMapEntityScale = 1.0f;
         bigMapShowMarkers = true;

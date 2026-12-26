@@ -371,6 +371,8 @@ namespace DX11Hook {
 
     inline HWND g_hWnd = nullptr;
     inline std::atomic<bool> g_bigMapFocusLostReset{false};
+    inline int g_bigMapHoverChunkX = 0;
+    inline int g_bigMapHoverChunkZ = 0;
     inline WNDPROC oWndProc = nullptr;
     inline bool g_imguiInitialized = false;
 
@@ -2680,8 +2682,16 @@ namespace DX11Hook {
             ImVec2 center = entry.proj.screenPos;
 
             // 悬浮文字标牌与距离 (居中定位在从地面起第二格)
-            bool showLabel = MapRenderState::show3DWaypointLabels && !entry.name.empty();
-            bool showDist = MapRenderState::show3DWaypointDistance;
+            bool hideByAngle = false;
+            if (MapRenderState::waypoint3DAutoHideLabel) {
+                float dcx = std::abs(center.x - screenW * 0.5f);
+                float dcy = std::abs(center.y - screenH * 0.5f);
+                float thrX = screenW * 0.5f * ((float)std::clamp(MapRenderState::waypoint3DAutoHideAngleX, 2, 45) / 45.0f);
+                float thrY = screenH * 0.5f * ((float)std::clamp(MapRenderState::waypoint3DAutoHideAngleY, 2, 45) / 45.0f);
+                if (dcx <= thrX && dcy <= thrY) hideByAngle = true;
+            }
+            bool showLabel = MapRenderState::show3DWaypointLabels && !entry.name.empty() && !hideByAngle;
+            bool showDist = MapRenderState::show3DWaypointDistance && !hideByAngle;
             if (showLabel || showDist) {
                 float nameFontSize = baseFontSize * 1.08f * uiScale;
                 float distFontSize = baseFontSize * 1.15f * uiScale;
@@ -2704,11 +2714,14 @@ namespace DX11Hook {
                 drawList->AddRect(pMin, pMax, borderCol, 5.0f * uiScale, 0, 1.2f * uiScale);
 
                 float curY = pillY + 4.0f * uiScale;
-                // 绘制名称 (白色文字 + 阴影)
+                // 绘制名称 (可选跟随路径点自身颜色 + 阴影)
                 if (showLabel) {
                     ImVec2 namePos(center.x - nameSz.x * 0.5f, curY);
+                    ImU32 nameCol = entry.isDeathPoint
+                        ? IM_COL32(255, 120, 120, alpha255)
+                        : (MapRenderState::waypoint3DLabelUseColor ? IM_COL32(cr, cg, cb, alpha255) : IM_COL32(255, 255, 255, alpha255));
                     drawList->AddText(font, nameFontSize, ImVec2(namePos.x + 1.0f, namePos.y + 1.0f), IM_COL32(0, 0, 0, (int)(alpha255 * 0.90f)), entry.name.c_str());
-                    drawList->AddText(font, nameFontSize, namePos, entry.isDeathPoint ? IM_COL32(255, 120, 120, alpha255) : IM_COL32(255, 255, 255, alpha255), entry.name.c_str());
+                    drawList->AddText(font, nameFontSize, namePos, nameCol, entry.name.c_str());
                     curY += nameSz.y + 3.0f * uiScale;
                 }
 
@@ -3479,11 +3492,11 @@ namespace DX11Hook {
             char text[128];
             ImU32 color;
         };
-        InfoLine hudLines[10];
+        InfoLine hudLines[16];
         int hudLineCount = 0;
 
         auto addHudLine = [&](const char* str, ImU32 col) {
-            if (hudLineCount < 10 && str && str[0] != '\0') {
+            if (hudLineCount < 16 && str && str[0] != '\0') {
                 strncpy_s(hudLines[hudLineCount].text, sizeof(hudLines[hudLineCount].text), str, _TRUNCATE);
                 hudLines[hudLineCount].color = col;
                 hudLineCount++;
@@ -3694,6 +3707,39 @@ namespace DX11Hook {
                 snprintf(timeBuf, sizeof(timeBuf), "%s", realTimeBuf);
             }
             addHudLine(timeBuf, IM_COL32(255, 240, 180, 255));
+        }
+
+        // 5. 区域坐标 (Region)
+        if (MapRenderState::infoShowRegionCoords) {
+            int bx = (int)std::floor(g_playerX);
+            int bz = (int)std::floor(g_playerZ);
+            int rx = (bx < 0 ? (bx + 1) / 256 - 1 : bx / 256);
+            int rz = (bz < 0 ? (bz + 1) / 256 - 1 : bz / 256);
+            char regBuf[48];
+            snprintf(regBuf, sizeof(regBuf), "R: %d, %d", rx, rz);
+            addHudLine(regBuf, IM_COL32(180, 220, 255, 255));
+        }
+
+        // 6. 月相
+        if (MapRenderState::infoShowMoonPhase) {
+            int gameTicks = MapRenderState::g_gameTimeTicks.load();
+            if (gameTicks >= 0) {
+                int phase = (gameTicks / 24000) % 8;
+                static const char* kMoonKeys[8] = {
+                    "MOON_PHASE_FULL", "MOON_PHASE_WANING_GIBBOUS", "MOON_PHASE_THIRD_QUARTER", "MOON_PHASE_WANING_CRESCENT",
+                    "MOON_PHASE_NEW", "MOON_PHASE_WAXING_CRESCENT", "MOON_PHASE_FIRST_QUARTER", "MOON_PHASE_WAXING_GIBBOUS"
+                };
+                char moonBuf[64];
+                snprintf(moonBuf, sizeof(moonBuf), "%s: %s", LanguageManager::GetText("MOON_PHASE_LABEL"), LanguageManager::GetText(kMoonKeys[phase]));
+                addHudLine(moonBuf, IM_COL32(215, 210, 255, 255));
+            }
+        }
+
+        // 7. 实时 FPS
+        if (MapRenderState::infoShowFps) {
+            char fpsBuf[32];
+            snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %.0f", ImGui::GetIO().Framerate);
+            addHudLine(fpsBuf, IM_COL32(165, 255, 165, 255));
         }
 
         // 统一绘制 HUD 文本（不受全局整体 UI 缩放 io.FontGlobalScale 影响）
@@ -8941,6 +8987,19 @@ namespace DX11Hook {
             s_isSelectingExportBox = false;
         }
 
+        // [方向键 16 格步进平移] 无文本输入时按 ↑/↓/←/→ 每次平移 1 个区块
+        if (!isTyping && !MapRenderState::showExportPNGScreen && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+            float panStepPx = 16.0f * MapRenderState::bigMapZoom;
+            bool panned = false;
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true))  { MapRenderState::bigMapOffsetX += panStepPx; panned = true; }
+            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) { MapRenderState::bigMapOffsetX -= panStepPx; panned = true; }
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true))    { MapRenderState::bigMapOffsetZ += panStepPx; panned = true; }
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true))  { MapRenderState::bigMapOffsetZ -= panStepPx; panned = true; }
+            if (panned) {
+                MapRenderState::bigMapFollowPlayer = false;
+            }
+        }
+
         if (io.MouseWheel != 0.0f && isHoveringCanvas) {
             s_lastZoomTime = std::chrono::steady_clock::now();
             float oldZoom = MapRenderState::bigMapZoom;
@@ -9725,19 +9784,43 @@ namespace DX11Hook {
             }
         }
 
-        // [鼠标悬停区块选择框] 鼠标所在区块半透明填充 + 描边
-        if (MapRenderState::bigMapShowHoverBox && !MapRenderState::bigMapHideUI && isHoveringCanvas) {
-            int hoverChunkX = (int)std::floor(curHoverWx / 16.0f);
-            int hoverChunkZ = (int)std::floor(curHoverWz / 16.0f);
-
+        // [鼠标悬停与右键选中区块框]
+        // 1. 右键菜单打开时，在右键所在区块绘制红粉色选中框；
+        // 2. 鼠标在画布上移动时，同时在当前悬停区块绘制柔亮白悬停框（与右键选中框不同区块时并存）
+        bool isCtxMenuOpen = ImGui::IsPopupOpen("BigMapContextMenu");
+        if (MapRenderState::bigMapShowHoverBox && !MapRenderState::bigMapHideUI) {
             float zm = MapRenderState::bigMapZoom;
-            float hx0 = cx + ((float)(hoverChunkX * 16)      - g_smoothPX) * zm + MapRenderState::bigMapOffsetX;
-            float hx1 = cx + ((float)(hoverChunkX * 16 + 16) - g_smoothPX) * zm + MapRenderState::bigMapOffsetX;
-            float hz0 = cy + ((float)(hoverChunkZ * 16)      - g_smoothPZ) * zm + MapRenderState::bigMapOffsetZ;
-            float hz1 = cy + ((float)(hoverChunkZ * 16 + 16) - g_smoothPZ) * zm + MapRenderState::bigMapOffsetZ;
+            float borderW = std::max(1.0f, std::floor(zm + 0.5f));
+            auto drawChunkBox = [&](int chX, int chZ, ImU32 fillCol, ImU32 borderCol) {
+                float hx0 = std::floor(cx + ((float)(chX * 16)      - g_smoothPX) * zm + MapRenderState::bigMapOffsetX);
+                float hx1 = std::floor(cx + ((float)(chX * 16 + 16) - g_smoothPX) * zm + MapRenderState::bigMapOffsetX);
+                float hz0 = std::floor(cy + ((float)(chZ * 16)      - g_smoothPZ) * zm + MapRenderState::bigMapOffsetZ);
+                float hz1 = std::floor(cy + ((float)(chZ * 16 + 16) - g_smoothPZ) * zm + MapRenderState::bigMapOffsetZ);
+                draw_list->AddRectFilled(ImVec2(hx0, hz0), ImVec2(hx1, hz1), fillCol);
+                draw_list->AddRectFilled(ImVec2(hx0 - borderW, hz0 - borderW), ImVec2(hx1 + borderW, hz0), borderCol); // 上
+                draw_list->AddRectFilled(ImVec2(hx0 - borderW, hz1),           ImVec2(hx1 + borderW, hz1 + borderW), borderCol); // 下
+                draw_list->AddRectFilled(ImVec2(hx0 - borderW, hz0),           ImVec2(hx0, hz1), borderCol); // 左
+                draw_list->AddRectFilled(ImVec2(hx1,           hz0),           ImVec2(hx1 + borderW, hz1), borderCol); // 右
+            };
 
-            draw_list->AddRectFilled(ImVec2(hx0, hz0), ImVec2(hx1, hz1), IM_COL32(255, 255, 255, 28));
-            draw_list->AddRect(ImVec2(hx0, hz0), ImVec2(hx1, hz1), IM_COL32(255, 255, 255, 125), 0.0f, 0, 1.2f);
+            if (isCtxMenuOpen) {
+                drawChunkBox(g_bigMapHoverChunkX, g_bigMapHoverChunkZ,
+                             IM_COL32(255, 80, 80, 75), IM_COL32(160, 0, 0, 110));
+            }
+
+            bool mouseOnCanvasForHover = isHoveringCanvas || (isCtxMenuOpen && !isMouseOverDrawer && !isMouseOverExportBar && !isHoveringLegend && !MapRenderState::showExportPNGScreen);
+            if (mouseOnCanvasForHover) {
+                int curChX = (int)std::floor(curHoverWx / 16.0f);
+                int curChZ = (int)std::floor(curHoverWz / 16.0f);
+                if (!isCtxMenuOpen || curChX != g_bigMapHoverChunkX || curChZ != g_bigMapHoverChunkZ) {
+                    if (!isCtxMenuOpen) {
+                        g_bigMapHoverChunkX = curChX;
+                        g_bigMapHoverChunkZ = curChZ;
+                    }
+                    drawChunkBox(curChX, curChZ,
+                                 IM_COL32(255, 255, 255, 36), IM_COL32(0, 0, 0, 72));
+                }
+            }
         }
 
         // 路径点标记受底部“地图标记”总开关控制（关闭时不绘制、不响应点击）
@@ -10359,6 +10442,57 @@ namespace DX11Hook {
                     MapRenderState::showMapSelectionUI = true;
                 }
                 ImGui::EndPopup();
+            }
+
+            // [大地图视图模式切换] 常规 / 地形等高线 / 纯生物群系
+            ImGui::SameLine(0.0f, 8.0f * curScale);
+            auto drawLayerBtn = [&](int mode, const char* labelKey) {
+                bool active = (MapRenderState::bigMapLayerMode == mode);
+                if (active) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.48f, 0.72f, 0.92f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.58f, 0.85f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.40f, 0.62f, 1.0f));
+                } else {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.16f, 0.20f, 0.82f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.26f, 0.32f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.20f, 0.25f, 1.0f));
+                }
+                if (ImGui::Button(LanguageManager::GetText(labelKey), ImVec2(0.0f, 25.0f * curScale)) && !active) {
+                    MapRenderState::bigMapLayerMode = mode;
+                    MapCacheManager::MarkAllLoadedRegionsDirty();
+                    MapRenderState::clearGPUCache.store(true);
+                    LanguageManager::SaveConfig();
+                }
+                ImGui::PopStyleColor(3);
+            };
+            drawLayerBtn(0, "BIGMAP_LAYER_NORMAL");
+            ImGui::SameLine(0.0f, 3.0f * curScale);
+            drawLayerBtn(1, "BIGMAP_LAYER_TOPO");
+            ImGui::SameLine(0.0f, 3.0f * curScale);
+            drawLayerBtn(2, "BIGMAP_LAYER_BIOME");
+
+            // [垂直洞穴层切片] 洞穴视图下支持按 16 格（1 个垂直区块）上下步进 Top Y
+            if (isCave) {
+                ImGui::SameLine(0.0f, 8.0f * curScale);
+                if (ImGui::Button("\xe2\x96\xb2##CaveSliceUp", ImVec2(24.0f * curScale, 25.0f * curScale))) {
+                    MapRenderState::g_caveTopYAuto = false;
+                    MapRenderState::g_caveTopY = std::clamp(MapRenderState::g_caveTopY + 16, -64, 319);
+                    MapRenderState::forceRescan.store(true);
+                    LanguageManager::SaveConfig();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", LanguageManager::GetText("CAVE_SLICE_UP_TIP"));
+                }
+                ImGui::SameLine(0.0f, 2.0f * curScale);
+                if (ImGui::Button("\xe2\x96\xbc##CaveSliceDown", ImVec2(24.0f * curScale, 25.0f * curScale))) {
+                    MapRenderState::g_caveTopYAuto = false;
+                    MapRenderState::g_caveTopY = std::clamp(MapRenderState::g_caveTopY - 16, -64, 319);
+                    MapRenderState::forceRescan.store(true);
+                    LanguageManager::SaveConfig();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", LanguageManager::GetText("CAVE_SLICE_DOWN_TIP"));
+                }
             }
 
             ImGui::EndGroup();
@@ -11058,6 +11192,8 @@ namespace DX11Hook {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !MapRenderState::showExportPNGScreen && !MapRenderState::bigMapHideUI && !triggerWpMenu && !triggerDeathMenu && !triggerEntityMenu) {
             rcWorldX = hoverWx;
             rcWorldZ = hoverWz;
+            g_bigMapHoverChunkX = (int)std::floor(rcWorldX / 16.0f);
+            g_bigMapHoverChunkZ = (int)std::floor(rcWorldZ / 16.0f);
             int bx = (int)std::floor(rcWorldX);
             int bz = (int)std::floor(rcWorldZ);
 

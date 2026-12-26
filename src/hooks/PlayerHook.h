@@ -3040,7 +3040,8 @@ LL_TYPE_INSTANCE_HOOK(
                         float dx = ((float)dp.x + 0.5f) - pos.x;
                         float dy = (float)dp.y - pos.y;
                         float dz = ((float)dp.z + 0.5f) - pos.z;
-                        if (dx * dx + dy * dy + dz * dz <= 36.0f) { // 6方块以内
+                        float rmDist = (float)std::clamp(MapRenderState::autoRemoveDeathpointDistance, 2, 32);
+                        if (dx * dx + dy * dy + dz * dz <= rmDist * rmDist) {
                             toRemoveId = dp.id;
                             break;
                         }
@@ -5189,23 +5190,46 @@ LL_TYPE_INSTANCE_HOOK(
                 std::vector<RadarEntity> tempEntities;
                 auto& level = player->getLevel();
                 const auto& entities = level.getRuntimeActorList();
-                
+
+                float maxLat = (MapRenderState::radarLateralDistance > 0)
+                    ? (float)std::min(MapRenderState::radarLateralDistance, MAP_DATA_RADIUS)
+                    : (float)MAP_DATA_RADIUS;
+                float maxVert = (MapRenderState::radarVerticalDistance > 0)
+                    ? (float)MapRenderState::radarVerticalDistance
+                    : 0.0f;
+                int cntPlayers = 0, cntMobs = 0, cntAnimals = 0, cntVillagers = 0, cntAmbient = 0;
+
                 for (auto* actor : entities) {
                     if (!actor || IsLocalRadarActor(*this, *player, *actor)) continue;
                     if (!actor->isAlive()) continue;
                     if (actor->getDimensionId() != player->getDimensionId()) continue;
 
+                    if (MapRenderState::radarHideSneaking) {
+                        bool sneaking = false;
+                        try { sneaking = actor->isSneaking(); } catch (...) {}
+                        if (sneaking) continue;
+                    }
+
                     const Vec3& ePos = actor->getPosition();
                     float dx = ePos.x - pos.x;
+                    float dy = ePos.y - pos.y;
                     float dz = ePos.z - pos.z;
 
-                    if (std::max(std::abs(dx), std::abs(dz)) > (float)MAP_DATA_RADIUS) continue;
+                    if (std::max(std::abs(dx), std::abs(dz)) > maxLat) continue;
+                    if (maxVert > 0.0f && std::abs(dy) > maxVert) continue;
 
                     int type = 2; 
                     std::string entityType;
                     std::string uuid;
                     if (IsRadarPlayerLike(*actor)) {
                         if (!MapRenderState::radarShowPlayers) continue;
+                        if (actor->isPlayer() && MapRenderState::radarHideSpectators) {
+                            bool isSpec = false;
+                            try { isSpec = (static_cast<class Player*>(actor)->getPlayerGameType() == GameType::Spectator); } catch (...) {}
+                            if (isSpec) continue;
+                        }
+                        if (MapRenderState::radarMaxPlayers > 0 && cntPlayers >= MapRenderState::radarMaxPlayers) continue;
+                        cntPlayers++;
                         type = 0;
                         entityType = "player";
                         if (actor->isPlayer()) {
@@ -5219,12 +5243,30 @@ LL_TYPE_INSTANCE_HOOK(
                         entityType = "item";
                     } else if (actor->hasCategory(ActorCategory::Monster)) {
                         if (!MapRenderState::radarShowHostile) continue;
+                        if (MapRenderState::radarMaxMobs > 0 && cntMobs >= MapRenderState::radarMaxMobs) continue;
+                        cntMobs++;
                         type = 1;
                         try { entityType = actor->getTypeName(); } catch (...) {}
                     } else {
                         if (!MapRenderState::radarShowFriendly) continue;
                         type = 2;
                         try { entityType = actor->getTypeName(); } catch (...) {}
+                        bool isVillager = (entityType.find("villager") != std::string::npos);
+                        bool isAmbient = (entityType.find("bat") != std::string::npos ||
+                                          entityType.find("bee") != std::string::npos ||
+                                          entityType.find("parrot") != std::string::npos ||
+                                          entityType.find("squid") != std::string::npos ||
+                                          entityType.find("fish") != std::string::npos);
+                        if (isVillager) {
+                            if (MapRenderState::radarMaxVillagers > 0 && cntVillagers >= MapRenderState::radarMaxVillagers) continue;
+                            cntVillagers++;
+                        } else if (isAmbient) {
+                            if (MapRenderState::radarMaxAmbient > 0 && cntAmbient >= MapRenderState::radarMaxAmbient) continue;
+                            cntAmbient++;
+                        } else {
+                            if (MapRenderState::radarMaxAnimals > 0 && cntAnimals >= MapRenderState::radarMaxAnimals) continue;
+                            cntAnimals++;
+                        }
                     }
                     
                     std::string nameTag;

@@ -1350,6 +1350,63 @@ namespace MapCacheManager {
         int regDim = (region->dimId >= 0) ? region->dimId : s_currentLoadedDimId;
         bool enableLighting = MapRenderState::mapLighting;
         float skyBright = MapRenderState::ComputeSkyLightBrightness(MapRenderState::g_gameTimeTicks.load(), regDim, forceNighttime);
+        int layerMode = std::clamp(MapRenderState::bigMapLayerMode, 0, 2);
+        int topoMaxY = std::clamp(MapRenderState::topoMaxHeight, 64, 320);
+
+        auto getBiomeColor = [](const std::string& rawName, float& outR, float& outG, float& outB) {
+            if (rawName.empty() || rawName == "unknown" || rawName == "minecraft:unknown") {
+                outR = 0.45f; outG = 0.45f; outB = 0.48f; return;
+            }
+            if (rawName.find("deep_ocean") != std::string::npos || rawName.find("deep_cold_ocean") != std::string::npos) { outR = 0.08f; outG = 0.16f; outB = 0.48f; return; }
+            if (rawName.find("frozen_ocean") != std::string::npos) { outR = 0.45f; outG = 0.62f; outB = 0.85f; return; }
+            if (rawName.find("warm_ocean") != std::string::npos) { outR = 0.18f; outG = 0.72f; outB = 0.78f; return; }
+            if (rawName.find("ocean") != std::string::npos) { outR = 0.12f; outG = 0.28f; outB = 0.72f; return; }
+            if (rawName.find("river") != std::string::npos) { outR = 0.18f; outG = 0.42f; outB = 0.82f; return; }
+            if (rawName.find("cherry") != std::string::npos) { outR = 0.96f; outG = 0.68f; outB = 0.82f; return; }
+            if (rawName.find("plains") != std::string::npos || rawName.find("meadow") != std::string::npos) { outR = 0.55f; outG = 0.76f; outB = 0.35f; return; }
+            if (rawName.find("forest") != std::string::npos || rawName.find("taiga") != std::string::npos) { outR = 0.20f; outG = 0.52f; outB = 0.22f; return; }
+            if (rawName.find("jungle") != std::string::npos) { outR = 0.16f; outG = 0.68f; outB = 0.18f; return; }
+            if (rawName.find("swamp") != std::string::npos || rawName.find("mangrove") != std::string::npos) { outR = 0.26f; outG = 0.42f; outB = 0.28f; return; }
+            if (rawName.find("desert") != std::string::npos || rawName.find("beach") != std::string::npos) { outR = 0.92f; outG = 0.82f; outB = 0.48f; return; }
+            if (rawName.find("badlands") != std::string::npos || rawName.find("mesa") != std::string::npos) { outR = 0.82f; outG = 0.44f; outB = 0.22f; return; }
+            if (rawName.find("savanna") != std::string::npos) { outR = 0.74f; outG = 0.68f; outB = 0.32f; return; }
+            if (rawName.find("snow") != std::string::npos || rawName.find("ice") != std::string::npos || rawName.find("frozen") != std::string::npos) { outR = 0.86f; outG = 0.92f; outB = 0.98f; return; }
+            if (rawName.find("peaks") != std::string::npos || rawName.find("mountain") != std::string::npos || rawName.find("hills") != std::string::npos) { outR = 0.52f; outG = 0.54f; outB = 0.58f; return; }
+            if (rawName.find("mushroom") != std::string::npos) { outR = 0.72f; outG = 0.28f; outB = 0.78f; return; }
+            if (rawName.find("nether_wastes") != std::string::npos) { outR = 0.62f; outG = 0.20f; outB = 0.16f; return; }
+            if (rawName.find("crimson") != std::string::npos) { outR = 0.78f; outG = 0.16f; outB = 0.24f; return; }
+            if (rawName.find("warped") != std::string::npos) { outR = 0.16f; outG = 0.66f; outB = 0.62f; return; }
+            if (rawName.find("soul") != std::string::npos) { outR = 0.36f; outG = 0.28f; outB = 0.22f; return; }
+            if (rawName.find("basalt") != std::string::npos) { outR = 0.32f; outG = 0.32f; outB = 0.36f; return; }
+            uint32_t h = 2166136261u;
+            for (unsigned char c : rawName) { h ^= c; h *= 16777619u; }
+            outR = 0.25f + ((h & 0xFF) / 255.0f) * 0.60f;
+            outG = 0.25f + (((h >> 8) & 0xFF) / 255.0f) * 0.60f;
+            outB = 0.25f + (((h >> 16) & 0xFF) / 255.0f) * 0.60f;
+        };
+
+        auto getTopoColor = [&](float y, float& outR, float& outG, float& outB) {
+            if (y < 63.0f) {
+                float t = std::clamp((y + 64.0f) / 127.0f, 0.0f, 1.0f);
+                outR = 0.08f + t * 0.14f; outG = 0.20f + t * 0.32f; outB = 0.48f + t * 0.38f;
+            } else {
+                float span = std::max(16.0f, (float)topoMaxY - 63.0f);
+                float t = std::clamp((y - 63.0f) / span, 0.0f, 1.0f);
+                if (t < 0.25f) {
+                    float k = t / 0.25f;
+                    outR = 0.26f + k * 0.24f; outG = 0.66f + k * 0.10f; outB = 0.28f - k * 0.06f;
+                } else if (t < 0.55f) {
+                    float k = (t - 0.25f) / 0.30f;
+                    outR = 0.50f + k * 0.34f; outG = 0.76f - k * 0.14f; outB = 0.22f + k * 0.06f;
+                } else if (t < 0.82f) {
+                    float k = (t - 0.55f) / 0.27f;
+                    outR = 0.84f - k * 0.32f; outG = 0.62f - k * 0.18f; outB = 0.28f + k * 0.16f;
+                } else {
+                    float k = (t - 0.82f) / 0.18f;
+                    outR = 0.52f + k * 0.44f; outG = 0.44f + k * 0.52f; outB = 0.44f + k * 0.52f;
+                }
+            }
+        };
 
         auto shadePixel = [&](int x, int z, float northY, float westY, float northWestY) {
             int idx = (z * REGION_SIZE + x) * 4;
@@ -1365,6 +1422,40 @@ namespace MapCacheManager {
             int hIdx = z * REGION_SIZE + x;
             int16_t h = region->heights[hIdx];
             float currentY = (h != HEIGHT_UNKNOWN) ? (float)h : 64.0f;
+
+            if (layerMode == 1) {
+                float fr = 0.0f, fg = 0.0f, fb = 0.0f;
+                getTopoColor(currentY, fr, fg, fb);
+                int band = (int)std::floor(currentY / 8.0f);
+                if (band != (int)std::floor(northY / 8.0f) || band != (int)std::floor(westY / 8.0f)) {
+                    fr *= 0.62f; fg *= 0.62f; fb *= 0.62f;
+                } else if ((int)std::floor(currentY) != (int)std::floor(northY) || (int)std::floor(currentY) != (int)std::floor(westY)) {
+                    fr *= 0.88f; fg *= 0.88f; fb *= 0.88f;
+                }
+                outBuffer[idx + 0] = (uint8_t)(std::clamp(fr, 0.0f, 1.0f) * 255.0f);
+                outBuffer[idx + 1] = (uint8_t)(std::clamp(fg, 0.0f, 1.0f) * 255.0f);
+                outBuffer[idx + 2] = (uint8_t)(std::clamp(fb, 0.0f, 1.0f) * 255.0f);
+                outBuffer[idx + 3] = a;
+                return;
+            }
+            if (layerMode == 2) {
+                int bcx = x / BIOME_CELL_SIZE;
+                int bcz = z / BIOME_CELL_SIZE;
+                uint8_t bi = region->biomeCells[bcz * BIOME_CELLS_PER_REGION + bcx];
+                std::string bName = (bi != BIOME_INDEX_UNKNOWN && bi < region->biomeTable.size()) ? region->biomeTable[bi] : "";
+                float fr = 0.0f, fg = 0.0f, fb = 0.0f;
+                getBiomeColor(bName, fr, fg, fb);
+                if (x > 0 && region->biomeCells[bcz * BIOME_CELLS_PER_REGION + ((x - 1) / BIOME_CELL_SIZE)] != bi) {
+                    fr *= 0.65f; fg *= 0.65f; fb *= 0.65f;
+                } else if (z > 0 && region->biomeCells[((z - 1) / BIOME_CELL_SIZE) * BIOME_CELLS_PER_REGION + bcx] != bi) {
+                    fr *= 0.65f; fg *= 0.65f; fb *= 0.65f;
+                }
+                outBuffer[idx + 0] = (uint8_t)(std::clamp(fr, 0.0f, 1.0f) * 255.0f);
+                outBuffer[idx + 1] = (uint8_t)(std::clamp(fg, 0.0f, 1.0f) * 255.0f);
+                outBuffer[idx + 2] = (uint8_t)(std::clamp(fb, 0.0f, 1.0f) * 255.0f);
+                outBuffer[idx + 3] = a;
+                return;
+            }
 
             if (std::abs(currentY - northY) >= 64.0f) northY = currentY;
             if (std::abs(currentY - westY) >= 64.0f) westY = currentY;
@@ -1469,6 +1560,39 @@ namespace MapCacheManager {
                 if (std::abs(currentY - northY) >= 64.0f) northY = currentY;
                 if (std::abs(currentY - westY) >= 64.0f) westY = currentY;
                 if (std::abs(currentY - northWestY) >= 64.0f) northWestY = currentY;
+
+                if (layerMode == 1) {
+                    float fr = 0.0f, fg = 0.0f, fb = 0.0f;
+                    getTopoColor(currentY, fr, fg, fb);
+                    int band = (int)std::floor(currentY / 8.0f);
+                    if (band != (int)std::floor(northY / 8.0f) || band != (int)std::floor(westY / 8.0f)) {
+                        fr *= 0.62f; fg *= 0.62f; fb *= 0.62f;
+                    } else if ((int)std::floor(currentY) != (int)std::floor(northY) || (int)std::floor(currentY) != (int)std::floor(westY)) {
+                        fr *= 0.88f; fg *= 0.88f; fb *= 0.88f;
+                    }
+                    outBuffer[idx + 0] = (uint8_t)(std::clamp(fr, 0.0f, 1.0f) * 255.0f);
+                    outBuffer[idx + 1] = (uint8_t)(std::clamp(fg, 0.0f, 1.0f) * 255.0f);
+                    outBuffer[idx + 2] = (uint8_t)(std::clamp(fb, 0.0f, 1.0f) * 255.0f);
+                    outBuffer[idx + 3] = a;
+                    continue;
+                }
+                if (layerMode == 2) {
+                    int bcx = x / BIOME_CELL_SIZE;
+                    int bcz = z / BIOME_CELL_SIZE;
+                    uint8_t bi = region->biomeCells[bcz * BIOME_CELLS_PER_REGION + bcx];
+                    std::string bName = (bi != BIOME_INDEX_UNKNOWN && bi < region->biomeTable.size()) ? region->biomeTable[bi] : "";
+                    float fr = 0.0f, fg = 0.0f, fb = 0.0f;
+                    getBiomeColor(bName, fr, fg, fb);
+                    if (region->biomeCells[bcz * BIOME_CELLS_PER_REGION + ((x - 1) / BIOME_CELL_SIZE)] != bi ||
+                        region->biomeCells[((z - 1) / BIOME_CELL_SIZE) * BIOME_CELLS_PER_REGION + bcx] != bi) {
+                        fr *= 0.65f; fg *= 0.65f; fb *= 0.65f;
+                    }
+                    outBuffer[idx + 0] = (uint8_t)(std::clamp(fr, 0.0f, 1.0f) * 255.0f);
+                    outBuffer[idx + 1] = (uint8_t)(std::clamp(fg, 0.0f, 1.0f) * 255.0f);
+                    outBuffer[idx + 2] = (uint8_t)(std::clamp(fb, 0.0f, 1.0f) * 255.0f);
+                    outBuffer[idx + 3] = a;
+                    continue;
+                }
 
                 float shade = MapRenderState::ComputeTerrainShading(
                     currentY, northY, westY, northWestY,
@@ -1702,6 +1826,7 @@ namespace MapCacheManager {
         for (auto& bpair : s_branchDirtyMap) {
             bpair.second = true;
         }
+        s_branchDirtyVersion.fetch_add(1, std::memory_order_relaxed);
     }
 
     bool HasRegionOnDisk(uint64_t hash) {

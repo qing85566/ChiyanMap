@@ -555,7 +555,9 @@ namespace UnifiedSettingsUI {
             LanguageManager::GetText("BIGMAP_UNLIMITED_ZOOM_OUT"),
             LanguageManager::GetText("BIGMAP_DISPLAY_CAVE_TOP_Y"),
             LanguageManager::GetText("BIGMAP_SHOW_SERVER_CHUNK_RADIUS"),
-            "zoom", "button", "按钮", "cursor", "光标", "top y", "unlimited", "无限制", "biome", "群系", "precision", "精度", "视距"
+            LanguageManager::GetText("BIGMAP_LAYER_MODE"),
+            LanguageManager::GetText("BIGMAP_TOPO_MAX_HEIGHT"),
+            "zoom", "button", "按钮", "cursor", "光标", "top y", "unlimited", "无限制", "biome", "群系", "precision", "精度", "视距", "topo", "等高线"
         });
         bool mArrow     = MatchSettingFilter(f, {
             LanguageManager::GetText("ARROW_COLOR"),
@@ -721,6 +723,28 @@ namespace UnifiedSettingsUI {
                 if (DrawSettingRow("bm_server_radius", LanguageManager::GetText("BIGMAP_SHOW_SERVER_CHUNK_RADIUS"), LanguageManager::GetText("BIGMAP_SHOW_SERVER_CHUNK_RADIUS"),
                     &SpecialGridManager::showViewDistance, 0, nullptr, curScale)) {
                     LanguageManager::SaveConfig();
+                }
+                {
+                    const char* layerNames[] = {
+                        LanguageManager::GetText("BIGMAP_LAYER_NORMAL"),
+                        LanguageManager::GetText("BIGMAP_LAYER_TOPO"),
+                        LanguageManager::GetText("BIGMAP_LAYER_BIOME")
+                    };
+                    int curLayer = std::clamp(MapRenderState::bigMapLayerMode, 0, 2);
+                    ImGui::SetNextItemWidth(160.0f * curScale);
+                    if (ImGui::Combo(LanguageManager::GetText("BIGMAP_LAYER_MODE"), &curLayer, layerNames, 3)) {
+                        MapRenderState::bigMapLayerMode = curLayer;
+                        MapCacheManager::MarkAllLoadedRegionsDirty();
+                        MapRenderState::clearGPUCache.store(true);
+                        LanguageManager::SaveConfig();
+                    }
+                    if (MapRenderState::bigMapLayerMode == 1) {
+                        if (CompactSliderInt("bm_topo_max_h", LanguageManager::GetText("BIGMAP_TOPO_MAX_HEIGHT"), &MapRenderState::topoMaxHeight, 64, 320, 192, "%d", LanguageManager::GetText("BIGMAP_TOPO_MAX_HEIGHT"), curScale)) {
+                            MapCacheManager::MarkAllLoadedRegionsDirty();
+                            MapRenderState::clearGPUCache.store(true);
+                            LanguageManager::SaveConfig();
+                        }
+                    }
                 }
                 if (DrawSettingRow("bm_cave_top_y", LanguageManager::GetText("BIGMAP_DISPLAY_CAVE_TOP_Y"), LanguageManager::GetText("BIGMAP_DISPLAY_CAVE_TOP_Y"),
                     &MapRenderState::bigMapDisplayCaveTopY, 0, nullptr, curScale)) {
@@ -1083,6 +1107,10 @@ namespace UnifiedSettingsUI {
             LanguageManager::GetText("GUI_3D_WAYPOINTS_DESC"),
             LanguageManager::GetText("GUI_3D_NATIVE_BEACONS"),
             LanguageManager::GetText("GUI_3D_LABELS"),
+            LanguageManager::GetText("GUI_3D_LABEL_USE_COLOR"),
+            LanguageManager::GetText("GUI_3D_AUTO_HIDE_LABEL"),
+            LanguageManager::GetText("GUI_3D_AUTO_HIDE_ANGLE_X"),
+            LanguageManager::GetText("GUI_3D_AUTO_HIDE_ANGLE_Y"),
             LanguageManager::GetText("GUI_3D_DISTANCE"),
             LanguageManager::GetText("GUI_3D_EDGE_CLAMP"),
             LanguageManager::GetText("GUI_3D_DEATHPOINTS"),
@@ -1106,6 +1134,12 @@ namespace UnifiedSettingsUI {
                 BeginSubOptions("wp3d_sub", curScale);
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_NATIVE_BEACONS"), &MapRenderState::useNativeBeaconBeams, LanguageManager::GetText("GUI_3D_NATIVE_BEACONS_DESC"))) LanguageManager::SaveConfig();
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_LABELS"), &MapRenderState::show3DWaypointLabels, LanguageManager::GetText("GUI_3D_LABELS"))) LanguageManager::SaveConfig();
+                if (CompactCheckbox(LanguageManager::GetText("GUI_3D_LABEL_USE_COLOR"), &MapRenderState::waypoint3DLabelUseColor, LanguageManager::GetText("GUI_3D_LABEL_USE_COLOR"))) LanguageManager::SaveConfig();
+                if (CompactCheckbox(LanguageManager::GetText("GUI_3D_AUTO_HIDE_LABEL"), &MapRenderState::waypoint3DAutoHideLabel, LanguageManager::GetText("GUI_3D_AUTO_HIDE_LABEL"))) LanguageManager::SaveConfig();
+                if (MapRenderState::waypoint3DAutoHideLabel) {
+                    if (CompactSliderInt("wp3d_hide_ax", LanguageManager::GetText("GUI_3D_AUTO_HIDE_ANGLE_X"), &MapRenderState::waypoint3DAutoHideAngleX, 2, 45, 8, "%d°", LanguageManager::GetText("GUI_3D_AUTO_HIDE_ANGLE_X"), curScale)) LanguageManager::SaveConfig();
+                    if (CompactSliderInt("wp3d_hide_ay", LanguageManager::GetText("GUI_3D_AUTO_HIDE_ANGLE_Y"), &MapRenderState::waypoint3DAutoHideAngleY, 2, 45, 8, "%d°", LanguageManager::GetText("GUI_3D_AUTO_HIDE_ANGLE_Y"), curScale)) LanguageManager::SaveConfig();
+                }
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_DISTANCE"), &MapRenderState::show3DWaypointDistance, LanguageManager::GetText("GUI_3D_DISTANCE"))) LanguageManager::SaveConfig();
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_EDGE_CLAMP"), &MapRenderState::waypoint3DClampToScreen, LanguageManager::GetText("GUI_3D_EDGE_CLAMP_DESC"))) LanguageManager::SaveConfig();
                 if (CompactCheckbox(LanguageManager::GetText("GUI_3D_DEATHPOINTS"), &MapRenderState::show3DDeathpoints, LanguageManager::GetText("GUI_3D_DEATHPOINTS"))) LanguageManager::SaveConfig();
@@ -1182,6 +1216,16 @@ namespace UnifiedSettingsUI {
             LanguageManager::GetText("RADAR_HEIGHT_INDICATORS"),
             LanguageManager::GetText("RADAR_HIGHLIGHT_TAMED"),
             LanguageManager::GetText("RADAR_ITEM_FRAMES"),
+            LanguageManager::GetText("RADAR_HIDE_SNEAKING"),
+            LanguageManager::GetText("RADAR_HIDE_SPECTATORS"),
+            LanguageManager::GetText("RADAR_LATERAL_DISTANCE"),
+            LanguageManager::GetText("RADAR_VERTICAL_DISTANCE"),
+            LanguageManager::GetText("RADAR_MAX_PLAYERS"),
+            LanguageManager::GetText("RADAR_MAX_MOBS"),
+            LanguageManager::GetText("RADAR_MAX_ANIMALS"),
+            LanguageManager::GetText("RADAR_MAX_VILLAGERS"),
+            LanguageManager::GetText("RADAR_MAX_AMBIENT"),
+            "sneaking", "spectator", "lateral", "vertical", "潜行", "旁观", "村民", "上限", "范围",
             LanguageManager::GetText("RADAR_OVER_FRAME"),
             LanguageManager::GetText("REVERSE_ENTITY_RADAR"),
             LanguageManager::GetText("UNTAMED_COLOR"),
@@ -1321,6 +1365,27 @@ namespace UnifiedSettingsUI {
                     if (CompactCheckbox(LanguageManager::GetText("REVERSE_ENTITY_RADAR"), &MapRenderState::reverseEntityRadar, LanguageManager::GetText("REVERSE_ENTITY_RADAR"))) LanguageManager::SaveConfig();
                     if (CompactCheckbox(LanguageManager::GetText("ENTITY_ICON_NAME_FALLBACK"), &MapRenderState::entityIconNameFallback, LanguageManager::GetText("ENTITY_ICON_NAME_FALLBACK"))) LanguageManager::SaveConfig();
                     if (CompactCheckbox(LanguageManager::GetText("RADAR_ITEM_FRAMES"), &MapRenderState::radarItemFrames, LanguageManager::GetText("RADAR_ITEM_FRAMES"))) LanguageManager::SaveConfig();
+                    if (CompactCheckbox(LanguageManager::GetText("RADAR_HIDE_SNEAKING"), &MapRenderState::radarHideSneaking, LanguageManager::GetText("RADAR_HIDE_SNEAKING"))) LanguageManager::SaveConfig();
+                    if (CompactCheckbox(LanguageManager::GetText("RADAR_HIDE_SPECTATORS"), &MapRenderState::radarHideSpectators, LanguageManager::GetText("RADAR_HIDE_SPECTATORS"))) LanguageManager::SaveConfig();
+                    auto radarLimitFmt = [&](int val, char* buf, size_t sz) {
+                        if (val <= 0) snprintf(buf, sz, "%s", LanguageManager::GetText("ENTITY_HEIGHT_LIMIT_UNLIMITED"));
+                        else snprintf(buf, sz, "%d", val);
+                    };
+                    char rf[32];
+                    radarLimitFmt(MapRenderState::radarLateralDistance, rf, sizeof(rf));
+                    if (CompactSliderInt("mm_rad_lat", LanguageManager::GetText("RADAR_LATERAL_DISTANCE"), &MapRenderState::radarLateralDistance, 0, 256, 0, rf, LanguageManager::GetText("RADAR_LATERAL_DISTANCE"), curScale)) LanguageManager::SaveConfig();
+                    radarLimitFmt(MapRenderState::radarVerticalDistance, rf, sizeof(rf));
+                    if (CompactSliderInt("mm_rad_vert", LanguageManager::GetText("RADAR_VERTICAL_DISTANCE"), &MapRenderState::radarVerticalDistance, 0, 128, 0, rf, LanguageManager::GetText("RADAR_VERTICAL_DISTANCE"), curScale)) LanguageManager::SaveConfig();
+                    radarLimitFmt(MapRenderState::radarMaxPlayers, rf, sizeof(rf));
+                    if (CompactSliderInt("mm_rad_max_p", LanguageManager::GetText("RADAR_MAX_PLAYERS"), &MapRenderState::radarMaxPlayers, 0, 200, 0, rf, LanguageManager::GetText("RADAR_MAX_PLAYERS"), curScale)) LanguageManager::SaveConfig();
+                    radarLimitFmt(MapRenderState::radarMaxMobs, rf, sizeof(rf));
+                    if (CompactSliderInt("mm_rad_max_m", LanguageManager::GetText("RADAR_MAX_MOBS"), &MapRenderState::radarMaxMobs, 0, 200, 0, rf, LanguageManager::GetText("RADAR_MAX_MOBS"), curScale)) LanguageManager::SaveConfig();
+                    radarLimitFmt(MapRenderState::radarMaxAnimals, rf, sizeof(rf));
+                    if (CompactSliderInt("mm_rad_max_a", LanguageManager::GetText("RADAR_MAX_ANIMALS"), &MapRenderState::radarMaxAnimals, 0, 200, 0, rf, LanguageManager::GetText("RADAR_MAX_ANIMALS"), curScale)) LanguageManager::SaveConfig();
+                    radarLimitFmt(MapRenderState::radarMaxVillagers, rf, sizeof(rf));
+                    if (CompactSliderInt("mm_rad_max_v", LanguageManager::GetText("RADAR_MAX_VILLAGERS"), &MapRenderState::radarMaxVillagers, 0, 200, 0, rf, LanguageManager::GetText("RADAR_MAX_VILLAGERS"), curScale)) LanguageManager::SaveConfig();
+                    radarLimitFmt(MapRenderState::radarMaxAmbient, rf, sizeof(rf));
+                    if (CompactSliderInt("mm_rad_max_amb", LanguageManager::GetText("RADAR_MAX_AMBIENT"), &MapRenderState::radarMaxAmbient, 0, 200, 0, rf, LanguageManager::GetText("RADAR_MAX_AMBIENT"), curScale)) LanguageManager::SaveConfig();
                     if (ImGui::ColorEdit4(LanguageManager::GetText("UNTAMED_COLOR"), MapRenderState::untamedColor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar)) LanguageManager::SaveConfig();
                     char limitBuf[64];
                     if (MapRenderState::entityHeightLimit == 0) snprintf(limitBuf, sizeof(limitBuf), "%s", LanguageManager::GetText("ENTITY_HEIGHT_LIMIT_UNLIMITED"));
@@ -1503,7 +1568,10 @@ namespace UnifiedSettingsUI {
             LanguageManager::GetText("MINIMAP_INFO_SETTINGS"),
             LanguageManager::GetText("INFO_SHOW_BG"),
             LanguageManager::GetText("TIME_FORMAT_24H"),
-            "hud", "info", "coord", "biome", "weather", "time", "24h", "light", "chunk", "信息", "坐标", "天气", "时间", "24小时"
+            LanguageManager::GetText("INFO_SHOW_FPS"),
+            LanguageManager::GetText("INFO_SHOW_MOON_PHASE"),
+            LanguageManager::GetText("INFO_SHOW_REGION_COORDS"),
+            "hud", "info", "coord", "biome", "weather", "time", "24h", "light", "chunk", "fps", "moon", "region", "信息", "坐标", "天气", "时间", "24小时", "月相", "区域", "帧率"
         });
         if (mHud) {
             DrawGroupHeader(LanguageManager::GetText("MINIMAP_INFO_SETTINGS"), curScale);
@@ -1535,6 +1603,12 @@ namespace UnifiedSettingsUI {
                 &MapRenderState::infoShowChunkCoords, 0, nullptr, curScale)) LanguageManager::SaveConfig();
             if (DrawSettingRow("mm_info_dim", LanguageManager::GetText("INFO_SHOW_DIMENSION"), LanguageManager::GetText("INFO_SHOW_DIMENSION"),
                 &MapRenderState::infoShowDimension, 0, nullptr, curScale)) LanguageManager::SaveConfig();
+            if (DrawSettingRow("mm_info_fps", LanguageManager::GetText("INFO_SHOW_FPS"), LanguageManager::GetText("INFO_SHOW_FPS"),
+                &MapRenderState::infoShowFps, 0, nullptr, curScale)) LanguageManager::SaveConfig();
+            if (DrawSettingRow("mm_info_moon", LanguageManager::GetText("INFO_SHOW_MOON_PHASE"), LanguageManager::GetText("INFO_SHOW_MOON_PHASE"),
+                &MapRenderState::infoShowMoonPhase, 0, nullptr, curScale)) LanguageManager::SaveConfig();
+            if (DrawSettingRow("mm_info_region", LanguageManager::GetText("INFO_SHOW_REGION_COORDS"), LanguageManager::GetText("INFO_SHOW_REGION_COORDS"),
+                &MapRenderState::infoShowRegionCoords, 0, nullptr, curScale)) LanguageManager::SaveConfig();
             if (DrawSettingRow("mm_hide_under_screen", LanguageManager::GetText("HIDE_MINIMAP_UNDER_SCREEN"), LanguageManager::GetText("HIDE_MINIMAP_UNDER_SCREEN_DESC"),
                 &MapRenderState::hideMinimapUnderScreen, 0, nullptr, curScale)) LanguageManager::SaveConfig();
             {
@@ -1558,6 +1632,8 @@ namespace UnifiedSettingsUI {
             LanguageManager::GetText("PUSHBOX_SETTINGS"),
             LanguageManager::GetText("PUSHBOX_BOSS_HEALTH"),
             LanguageManager::GetText("PUSHBOX_POTION_EFFECTS"),
+            LanguageManager::GetText("AUTO_REMOVE_DEATHPOINTS"),
+            LanguageManager::GetText("AUTO_REMOVE_DEATHPOINTS_DIST"),
             "death", "enlarge", "pushbox", "boss", "potion", "避让", "探索", "药水", "血条"
         });
         if (mExp) {
@@ -1565,6 +1641,9 @@ namespace UnifiedSettingsUI {
             matchCount++;
             if (DrawSettingRow("mm_auto_death", LanguageManager::GetText("AUTO_REMOVE_DEATHPOINTS"), LanguageManager::GetText("AUTO_REMOVE_DEATHPOINTS"),
                 &MapRenderState::autoRemoveDeathpoints, 0, nullptr, curScale)) LanguageManager::SaveConfig();
+            if (MapRenderState::autoRemoveDeathpoints) {
+                if (CompactSliderInt("mm_auto_death_dist", LanguageManager::GetText("AUTO_REMOVE_DEATHPOINTS_DIST"), &MapRenderState::autoRemoveDeathpointDistance, 2, 32, 6, "%d m", LanguageManager::GetText("AUTO_REMOVE_DEATHPOINTS_DIST"), curScale)) LanguageManager::SaveConfig();
+            }
             if (DrawSettingRow("mm_enlarge_toggle", LanguageManager::GetText("ENLARGE_MINIMAP_TOGGLE"), LanguageManager::GetText("ENLARGE_MINIMAP_TOGGLE"),
                 &MapRenderState::enlargeMinimapToggle, 0, &MapRenderState::g_hotkeys.enlargeMinimap, curScale)) LanguageManager::SaveConfig();
 

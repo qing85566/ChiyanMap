@@ -1458,6 +1458,8 @@ namespace LanguageManager {
                 MapRenderState::bigMapUnlimitedZoomIn = j.value("bigMapUnlimitedZoomIn", legacyUnlim);
                 MapRenderState::bigMapUnlimitedZoomOut = j.value("bigMapUnlimitedZoomOut", legacyUnlim);
                 MapRenderState::bigMapDisplayCaveTopY = j.value("bigMapDisplayCaveTopY", true);
+                MapRenderState::bigMapLayerMode = std::clamp(j.value("bigMapLayerMode", 0), 0, 2);
+                MapRenderState::topoMaxHeight = std::clamp(j.value("topoMaxHeight", 192), 64, 320);
                 MapRenderState::bigMapWaypointDrawerOpen = j.value("bigMapWaypointDrawerOpen", false);
                 MapRenderState::bigMapCloseDrawerAfterHop = j.value("bigMapCloseDrawerAfterHop", false);
                 MapRenderState::bigMapFollowPlayer = j.value("bigMapFollowPlayer", true);
@@ -1491,6 +1493,9 @@ namespace LanguageManager {
                 MapRenderState::infoShowLight = j.value("infoShowLight", false);
                 MapRenderState::infoShowChunkCoords = j.value("infoShowChunkCoords", false);
                 MapRenderState::infoShowDimension = j.value("infoShowDimension", false);
+                MapRenderState::infoShowFps = j.value("infoShowFps", false);
+                MapRenderState::infoShowMoonPhase = j.value("infoShowMoonPhase", false);
+                MapRenderState::infoShowRegionCoords = j.value("infoShowRegionCoords", false);
                 MapRenderState::minimapTextAlign = std::clamp(j.value("minimapTextAlign", 1), 0, 2);
                 MapRenderState::hideMinimapUnderScreen = j.value("hideMinimapUnderScreen", true);
                 MapRenderState::waypointSortReversed = j.value("waypointSortReversed", false);
@@ -1500,6 +1505,7 @@ namespace LanguageManager {
                 MapRenderState::entityDepth = j.value("entityDepth", true);
                 MapRenderState::entityHeightLimit = j.value("entityHeightLimit", 0);
                 MapRenderState::autoRemoveDeathpoints = j.value("autoRemoveDeathpoints", true);
+                MapRenderState::autoRemoveDeathpointDistance = std::clamp(j.value("autoRemoveDeathpointDistance", 6), 2, 32);
                 MapRenderState::enlargeMinimapToggle = j.value("enlargeMinimapToggle", false);
                 MapRenderState::g_caveModeType = std::clamp(j.value("caveModeType", (int)MapRenderState::CaveModeType::Layered), 0, 2);
                 MapRenderState::g_defaultCaveModeType = std::clamp(j.value("defaultCaveModeType", MapRenderState::g_caveModeType), 0, 2);
@@ -1619,6 +1625,15 @@ namespace LanguageManager {
                 MapRenderState::reverseEntityRadar = j.value("reverseEntityRadar", false);
                 MapRenderState::entityIconNameFallback = j.value("entityIconNameFallback", false);
                 MapRenderState::radarItemFrames = j.value("radarItemFrames", false);
+                MapRenderState::radarMaxPlayers = std::clamp(j.value("radarMaxPlayers", 0), 0, 500);
+                MapRenderState::radarMaxMobs = std::clamp(j.value("radarMaxMobs", 0), 0, 500);
+                MapRenderState::radarMaxAnimals = std::clamp(j.value("radarMaxAnimals", 0), 0, 500);
+                MapRenderState::radarMaxVillagers = std::clamp(j.value("radarMaxVillagers", 0), 0, 500);
+                MapRenderState::radarMaxAmbient = std::clamp(j.value("radarMaxAmbient", 0), 0, 500);
+                MapRenderState::radarLateralDistance = std::clamp(j.value("radarLateralDistance", 0), 0, 256);
+                MapRenderState::radarVerticalDistance = std::clamp(j.value("radarVerticalDistance", 0), 0, 128);
+                MapRenderState::radarHideSneaking = j.value("radarHideSneaking", false);
+                MapRenderState::radarHideSpectators = j.value("radarHideSpectators", true);
                 if (j.contains("untamedColor") && j["untamedColor"].is_array() && j["untamedColor"].size() == 4) {
                     for (int c = 0; c < 4; ++c) MapRenderState::untamedColor[c] = j["untamedColor"][c].get<float>();
                 }
@@ -1644,6 +1659,10 @@ namespace LanguageManager {
                 MapRenderState::show3DWaypointBeams = j.value("show3DWaypointBeams", true);
                 MapRenderState::useNativeBeaconBeams = j.value("useNativeBeaconBeams", true);
                 MapRenderState::show3DWaypointLabels = j.value("show3DWaypointLabels", true);
+                MapRenderState::waypoint3DLabelUseColor = j.value("waypoint3DLabelUseColor", false);
+                MapRenderState::waypoint3DAutoHideLabel = j.value("waypoint3DAutoHideLabel", false);
+                MapRenderState::waypoint3DAutoHideAngleX = std::clamp(j.value("waypoint3DAutoHideAngleX", 8), 2, 45);
+                MapRenderState::waypoint3DAutoHideAngleY = std::clamp(j.value("waypoint3DAutoHideAngleY", 8), 2, 45);
                 MapRenderState::show3DWaypointDistance = j.value("show3DWaypointDistance", true);
 
                 MapRenderState::waypoint3DClampToScreen = j.value("waypoint3DClampToScreen", true);
@@ -1897,6 +1916,8 @@ namespace LanguageManager {
         j["bigMapUnlimitedZoomIn"] = MapRenderState::bigMapUnlimitedZoomIn;
         j["bigMapUnlimitedZoomOut"] = MapRenderState::bigMapUnlimitedZoomOut;
         j["bigMapDisplayCaveTopY"] = MapRenderState::bigMapDisplayCaveTopY;
+        j["bigMapLayerMode"] = MapRenderState::bigMapLayerMode;
+        j["topoMaxHeight"] = MapRenderState::topoMaxHeight;
         j["bigMapWaypointDrawerOpen"] = MapRenderState::bigMapWaypointDrawerOpen;
         j["bigMapCloseDrawerAfterHop"] = MapRenderState::bigMapCloseDrawerAfterHop;
         j["bigMapFollowPlayer"] = MapRenderState::bigMapFollowPlayer;
@@ -1918,6 +1939,9 @@ namespace LanguageManager {
         j["infoShowLight"] = MapRenderState::infoShowLight;
         j["infoShowChunkCoords"] = MapRenderState::infoShowChunkCoords;
         j["infoShowDimension"] = MapRenderState::infoShowDimension;
+        j["infoShowFps"] = MapRenderState::infoShowFps;
+        j["infoShowMoonPhase"] = MapRenderState::infoShowMoonPhase;
+        j["infoShowRegionCoords"] = MapRenderState::infoShowRegionCoords;
         j["minimapTextAlign"] = MapRenderState::minimapTextAlign;
         j["hideMinimapUnderScreen"] = MapRenderState::hideMinimapUnderScreen;
         j["waypointSortReversed"] = MapRenderState::waypointSortReversed;
@@ -1927,6 +1951,7 @@ namespace LanguageManager {
         j["entityDepth"] = MapRenderState::entityDepth;
         j["entityHeightLimit"] = MapRenderState::entityHeightLimit;
         j["autoRemoveDeathpoints"] = MapRenderState::autoRemoveDeathpoints;
+        j["autoRemoveDeathpointDistance"] = MapRenderState::autoRemoveDeathpointDistance;
         j["enlargeMinimapToggle"] = MapRenderState::enlargeMinimapToggle;
         j["caveModeType"] = MapRenderState::g_caveModeType;
         j["defaultCaveModeType"] = MapRenderState::g_defaultCaveModeType;
@@ -2032,6 +2057,15 @@ namespace LanguageManager {
         j["reverseEntityRadar"] = MapRenderState::reverseEntityRadar;
         j["entityIconNameFallback"] = MapRenderState::entityIconNameFallback;
         j["radarItemFrames"] = MapRenderState::radarItemFrames;
+        j["radarMaxPlayers"] = MapRenderState::radarMaxPlayers;
+        j["radarMaxMobs"] = MapRenderState::radarMaxMobs;
+        j["radarMaxAnimals"] = MapRenderState::radarMaxAnimals;
+        j["radarMaxVillagers"] = MapRenderState::radarMaxVillagers;
+        j["radarMaxAmbient"] = MapRenderState::radarMaxAmbient;
+        j["radarLateralDistance"] = MapRenderState::radarLateralDistance;
+        j["radarVerticalDistance"] = MapRenderState::radarVerticalDistance;
+        j["radarHideSneaking"] = MapRenderState::radarHideSneaking;
+        j["radarHideSpectators"] = MapRenderState::radarHideSpectators;
         j["untamedColor"] = { MapRenderState::untamedColor[0], MapRenderState::untamedColor[1], MapRenderState::untamedColor[2], MapRenderState::untamedColor[3] };
         j["waypoint3DMinDistance"] = MapRenderState::waypoint3DMinDistance;
         j["waypointDistanceKmThreshold"] = MapRenderState::waypointDistanceKmThreshold;
@@ -2052,6 +2086,10 @@ namespace LanguageManager {
         j["show3DWaypointBeams"] = MapRenderState::show3DWaypointBeams;
         j["useNativeBeaconBeams"] = MapRenderState::useNativeBeaconBeams;
         j["show3DWaypointLabels"] = MapRenderState::show3DWaypointLabels;
+        j["waypoint3DLabelUseColor"] = MapRenderState::waypoint3DLabelUseColor;
+        j["waypoint3DAutoHideLabel"] = MapRenderState::waypoint3DAutoHideLabel;
+        j["waypoint3DAutoHideAngleX"] = MapRenderState::waypoint3DAutoHideAngleX;
+        j["waypoint3DAutoHideAngleY"] = MapRenderState::waypoint3DAutoHideAngleY;
         j["show3DWaypointDistance"] = MapRenderState::show3DWaypointDistance;
 
         j["waypoint3DClampToScreen"] = MapRenderState::waypoint3DClampToScreen;
