@@ -1,6 +1,10 @@
-# ChiyanMap
+<p align="center">
+  <img src="./assets/logo.png" width="112" height="112" alt="ChiyanMap Logo" />
+</p>
 
-**English** | [简体中文](./README_zh.md)
+<h1 align="center">ChiyanMap</h1>
+
+<p align="center"><strong>English</strong> | <a href="./README_zh.md">简体中文</a></p>
 
 [![Release](https://img.shields.io/badge/Release-v0.5.14--mc26.60-red)](https://github.com/qing85566/ChiyanMap/releases)
 [![Platform](https://img.shields.io/badge/Platform-Minecraft%20Bedrock%20(Windows)-green)](https://www.minecraft.net/)

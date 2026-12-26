@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="ChiyanMap Logo">
+  <defs>
+    <!-- Background obsidian gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E1924"/>
+      <stop offset="50%" stop-color="#14131A"/>
+      <stop offset="100%" stop-color="#0E0B12"/>
+    </linearGradient>
+
+    <!-- Inner ambient ember glow -->
+    <radialGradient id="emberGlow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#FF5A24" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#C82838" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0E0B12" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle border gradient -->
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFC857" stop-opacity="0.55"/>
+      <stop offset="45%" stop-color="#E63946" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#3A4254" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <!-- Map diamond face gradients (cool slate-teal terrain tones) -->
+    <linearGradient id="mapLeftGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2D4A58"/>
+      <stop offset="100%" stop-color="#1B2A36"/>
+    </linearGradient>
+    <linearGradient id="mapRightGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#233945"/>
+      <stop offset="100%" stop-color="#15202A"/>
+    </linearGradient>
+
+    <!-- Map bevel rim -->
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#608696"/>
+      <stop offset="50%" stop-color="#364D5A"/>
+      <stop offset="100%" stop-color="#1E2C36"/>
+    </linearGradient>
+
+    <!-- Crimson Flame North Needle gradients -->
+    <linearGradient id="flameOuter" x1="50%" y1="100%" x2="50%" y2="0%">
+      <stop offset="0%" stop-color="#A41623"/>
+      <stop offset="40%" stop-color="#E63946"/>
+      <stop offset="78%" stop-color="#FF6B2B"/>
+      <stop offset="100%" stop-color="#FFC857"/>
+    </linearGradient>
+    <linearGradient id="flameHighlight" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FF5A24"/>
+      <stop offset="65%" stop-color="#FFAE34"/>
+      <stop offset="100%" stop-color="#FFF0A8"/>
+    </linearGradient>
+    <linearGradient id="flameShadowSide" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E63946"/>
+      <stop offset="100%" stop-color="#7D1120"/>
+    </linearGradient>
+
+    <!-- South silver/obsidian needle -->
+    <linearGradient id="southLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D0D8E2"/>
+      <stop offset="100%" stop-color="#7B8798"/>
+    </linearGradient>
+    <linearGradient id="southRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#687485"/>
+      <stop offset="100%" stop-color="#343B48"/>
+    </linearGradient>
+
+    <!-- Center gold core -->
+    <linearGradient id="goldCore" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF3B0"/>
+      <stop offset="50%" stop-color="#FFC857"/>
+      <stop offset="100%" stop-color="#E07A1F"/>
+    </linearGradient>
+
+    <!-- Soft drop shadow filter -->
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#050408" flood-opacity="0.65"/>
+    </filter>
+    <filter id="flameGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Clip paths for left & right map halves -->
+    <clipPath id="clipLeftMap">
+      <polygon points="256,102 96,256 256,410"/>
+    </clipPath>
+    <clipPath id="clipRightMap">
+      <polygon points="256,102 416,256 256,410"/>
+    </clipPath>
+  </defs>
+
+  <!-- Rounded-square badge background -->
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#emberGlow)"/>
+  <rect x="20" y="20" width="472" height="472" rx="100" fill="none" stroke="url(#borderGrad)" stroke-width="4"/>
+
+  <!-- Subtle outer compass ring -->
+  <circle cx="256" cy="256" r="186" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2"/>
+  <circle cx="256" cy="256" r="174" fill="none" stroke="#FFC857" stroke-opacity="0.14" stroke-width="1.5" stroke-dasharray="6 10"/>
+
+  <!-- Cardinal compass ticks (E, W, S) -->
+  <polygon points="444,256 426,248 426,264" fill="#FFC857" fill-opacity="0.72"/>
+  <polygon points="68,256 86,248 86,264" fill="#FFC857" fill-opacity="0.72"/>
+  <polygon points="256,444 248,426 264,426" fill="#9AA5B4" fill-opacity="0.72"/>
+
+  <!-- Main folded diamond map emblem -->
+  <g filter="url(#softShadow)">
+    <!-- Outer beveled frame -->
+    <polygon points="256,90 428,256 256,422 84,256" fill="url(#rimGrad)"/>
+    <!-- Left folded plane -->
+    <polygon points="256,102 96,256 256,410" fill="url(#mapLeftGrad)"/>
+    <!-- Right folded plane -->
+    <polygon points="256,102 416,256 256,410" fill="url(#mapRightGrad)"/>
+
+    <!-- Voxel / chunk grid & subtle terrain blocks (left half) -->
+    <g clip-path="url(#clipLeftMap)" opacity="0.55">
+      <polygon points="140,214 196,158 232,194 176,250" fill="#3D7A6E" fill-opacity="0.45"/>
+      <polygon points="124,284 188,220 226,258 162,322" fill="#2A6578" fill-opacity="0.50"/>
+      <polygon points="184,338 230,292 256,318 210,364" fill="#467E66" fill-opacity="0.42"/>
+      <g stroke="#9CD2DE" stroke-opacity="0.16" stroke-width="1.5">
+        <line x1="176" y1="179" x2="336" y2="339"/>
+        <line x1="136" y1="219" x2="296" y2="379"/>
+        <line x1="176" y1="333" x2="336" y2="173"/>
+        <line x1="136" y1="293" x2="296" y2="133"/>
+        <line x1="216" y1="141" x2="216" y2="371"/>
+        <line x1="176" y1="179" x2="176" y2="333"/>
+      </g>
+    </g>
+
+    <!-- Voxel / chunk grid & subtle terrain blocks (right half) -->
+    <g clip-path="url(#clipRightMap)" opacity="0.55">
+      <polygon points="274,174 328,228 294,262 240,208" fill="#386E62" fill-opacity="0.40"/>
+      <polygon points="282,282 346,218 386,258 322,322" fill="#225568" fill-opacity="0.52"/>
+      <polygon points="256,316 300,272 340,312 296,356" fill="#4A7A60" fill-opacity="0.34"/>
+      <g stroke="#8BC2D2" stroke-opacity="0.14" stroke-width="1.5">
+        <line x1="256" y1="158" x2="360" y2="262"/>
+        <line x1="256" y1="226" x2="360" y2="330"/>
+        <line x1="256" y1="294" x2="334" y2="372"/>
+        <line x1="296" y1="141" x2="296" y2="371"/>
+        <line x1="336" y1="179" x2="336" y2="333"/>
+      </g>
+    </g>
+
+    <!-- Crisp center crease highlight -->
+    <line x1="256" y1="102" x2="256" y2="410" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
+  </g>
+
+  <!-- Floating crimson flame halo behind the north needle -->
+  <g filter="url(#flameGlow)" opacity="0.55">
+    <path d="M256,66 C282,118 318,154 316,204 C314,238 290,264 256,268 C222,264 198,238 196,204 C194,154 230,118 256,66 Z" fill="#FF4F2B"/>
+  </g>
+
+  <!-- Crimson Flame + Compass Emblem -->
+  <g filter="url(#softShadow)">
+    <!-- Main East/West subtle diamond arms -->
+    <polygon points="154,256 256,232 256,256" fill="#D9822B"/>
+    <polygon points="154,256 256,280 256,256" fill="#8C3B2B"/>
+    <polygon points="358,256 256,232 256,256" fill="#FFC857"/>
+    <polygon points="358,256 256,280 256,256" fill="#A64B24"/>
+
+    <!-- South Compass Needle (cool metallic, crisp two-tone facet) -->
+    <polygon points="256,398 226,256 256,256" fill="url(#southLeft)"/>
+    <polygon points="256,398 286,256 256,256" fill="url(#southRight)"/>
+    <line x1="256" y1="256" x2="256" y2="398" stroke="#1E232D" stroke-opacity="0.35" stroke-width="1"/>
+
+    <!-- North Crimson Flame Needle (two-tone faceted flame) -->
+    <path d="M256,72 C240,116 218,158 214,200 C212,226 220,244 226,256 L256,256 Z" fill="url(#flameHighlight)"/>
+    <path d="M256,72 C272,116 294,158 298,200 C300,226 292,244 286,256 L256,256 Z" fill="url(#flameShadowSide)"/>
+    <path d="M256,126 C244,160 236,184 236,208 C236,228 244,242 256,248 C268,242 276,228 276,208 C276,184 268,160 256,126 Z" fill="url(#goldCore)" opacity="0.92"/>
+    <path d="M256,174 C249,194 246,206 247,218 C248,229 252,235 256,238 C260,235 264,229 265,218 C266,206 263,194 256,174 Z" fill="#FFF8CF"/>
+
+    <!-- Center faceted gold rivet -->
+    <polygon points="256,226 286,256 256,286 226,256" fill="#1C1822"/>
+    <polygon points="256,234 278,256 256,278 234,256" fill="url(#goldCore)"/>
+    <polygon points="256,244 268,256 256,268 244,256" fill="#FFF8CF"/>
+  </g>
+</svg>
